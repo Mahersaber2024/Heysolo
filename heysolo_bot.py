@@ -22,6 +22,7 @@ import concurrent.futures
 from telegram import Bot, InlineKeyboardButton, InlineKeyboardMarkup, MenuButtonCommands, ReplyKeyboardMarkup, Update, WebAppInfo
 from telegram.constants import ParseMode
 from telegram.error import BadRequest, NetworkError, RetryAfter, TelegramError, TimedOut
+from telegram.request import HTTPXRequest
 from telegram.ext import (
     AIORateLimiter,
     Application,
@@ -41,6 +42,7 @@ for _noisy in ("httpx", "httpcore", "telegram", "telegram.ext", "telegram.bot", 
 import heysolo_settings as settings
 from publisher import watch_public, register_admin_handlers as register_public_admin
 from publisher import panel as public_panel
+from publisher import targets as public_targets
 from publisher import watcher as public_watcher
 import language as L
 import logger_bot
@@ -64,10 +66,11 @@ from prop.plan_status import (
 BOT_TOKEN = settings.get_bot_token()
 CHAT_ID = settings.get_chat_id()
 _threads = settings.get_threads()
-THREAD_BIAS, THREAD_TRADE, THREAD_LOG, THREAD_RESULT, THREAD_ALERT, THREAD_PUBLIC = (
+THREAD_BIAS, THREAD_TRADE, THREAD_LOG, THREAD_RESULT, THREAD_ALERT, THREAD_PUBLIC, THREAD_ANALYSIS = (
     _threads.get("bias") or None, _threads.get("trade") or None,
     _threads.get("log") or None, _threads.get("result") or None,
     _threads.get("alert") or None, _threads.get("public") or None,
+    _threads.get("analysis") or None,
 )
 OUTBOX_POLL_SECONDS = settings.get_outbox_poll_seconds()
 
@@ -935,9 +938,9 @@ def format_account_info_message(login: str, lang: str = "en") -> str:
     lines.append(L.t(lang, "acc_owner", owner=html.escape(owner) if owner else L.t(lang, "unassigned")))
     lines += [
         "",
-        L.t(lang, "acc_balance", v=ltr(f"{d['balance']:,.2f} {cur}")),
-        L.t(lang, "acc_equity", v=ltr(f"{d['equity']:,.2f} {cur}")),
-        L.t(lang, "acc_today", e=today_emoji, v=ltr(f"{d['today_usd']:+,.2f} {cur}"),
+        L.t(lang, "acc_balance", v=L.sp(ltr(f"{d['balance']:,.2f} {cur}"))),
+        L.t(lang, "acc_equity", v=L.sp(ltr(f"{d['equity']:,.2f} {cur}"))),
+        L.t(lang, "acc_today", e=today_emoji, v=L.sp(ltr(f"{d['today_usd']:+,.2f} {cur}")),
             p=ltr(f"{d['today_pct']:+.2f}%")),
         L.t(lang, "acc_open", n=d['open_positions']),
     ]
@@ -1196,6 +1199,7 @@ _EVENT_TYPE_TO_THREAD = {
     "LOG": THREAD_LOG,
     "RESULT": THREAD_RESULT,
     "ALERT": THREAD_ALERT,
+    "ANALYSIS": THREAD_ANALYSIS,
 }
 
 NY_TZ = ZoneInfo("America/New_York")
@@ -1362,8 +1366,12 @@ def _prepare_outbox_batch() -> list[dict]:
             if account and multi_account:
                 suffix = f" | {ea_name}" if ea_name else ""
                 text = f"{text}\n\n Account: {account}{suffix}"
-            targets = (relay_targets(account, event_type.lower(), thread_id, ea_code) if account
-                       else {_norm_target(CHAT_ID, thread_id)})
+            if event_type == "ANALYSIS":
+                targets = ({_norm_target(CHAT_ID, thread_id)} if CHAT_ID
+                           else {_norm_target(aid, None) for aid in settings.get_admin_ids()})
+            else:
+                targets = (relay_targets(account, event_type.lower(), thread_id, ea_code) if account
+                           else {_norm_target(CHAT_ID, thread_id)})
 
             if not targets:
                 try:
@@ -1638,6 +1646,11 @@ async def watch_outbox(app: Application):
             jobs = await asyncio.to_thread(_prepare_outbox_batch)
             for job in jobs:
                 text, photo_bytes, photo_name = job["text"], job["photo_bytes"], job["photo_name"]
+                if job.get("kind") == "analysis" and CHAT_ID and not THREAD_ANALYSIS:
+                    made = await _recreate_missing_topic(bot, "analysis")
+                    if made:
+                        job["targets"] = {(c, (made if t is None and str(c) == str(CHAT_ID) else t))
+                                          for c, t in job["targets"]}
                 for target_chat, target_thread in job["targets"]:
                     sent_msg = None
                     try:
@@ -2101,6 +2114,24 @@ def _px(value: float) -> str:
     whole, _, frac = text.partition(".")
     return f"{whole}.{frac.ljust(2, '0')}"
 
+_RE_STAMP = re.compile(r"(\d{4})\.(\d{2})\.(\d{2})\s+(\d{2}):(\d{2})(?::(\d{2}))?")
+
+def _stamp_secs(stamp: str) -> int | None:
+    m = _RE_STAMP.search(stamp or "")
+    if not m:
+        return None
+    y, mo, dd, hh, mi, ss = (int(x or 0) for x in m.groups())
+    return ((y * 372 + mo * 31 + dd) * 24 + hh) * 3600 + mi * 60 + ss
+
+QUICK_RAIL_PCT = 50
+
+def _quick_secs(r: dict) -> int | None:
+    a, b = _stamp_secs(r.get("open_time")), _stamp_secs(r.get("close_time"))
+    if a is None or b is None:
+        return None
+    d = b - a
+    return d if 0 <= d < 60 else None
+
 def _hhmm(stamp: str) -> str:
     return stamp[11:16] if len(stamp) >= 16 else stamp
 
@@ -2203,13 +2234,13 @@ def positions_view(user_id: int, login: str) -> dict:
             header += ["", L.t(lang, "pos_none")]
         else:
             total = sum(r["profit"] + r["swap"] for r in rows)
-            header += [L.t(lang, "pos_total", v=ltr(f"{total:+,.2f} {cur}"), n=len(rows))]
+            header += [L.t(lang, "pos_total", v=L.sp(ltr(f"{total:+,.2f} {cur}")), n=len(rows))]
             for r in rows:
                 pl = r["profit"] + r["swap"]
                 mark = "▲" if pl >= 0 else "▼"
                 blocks.append("\n".join([
                     L.t(lang, "trade_l1", mark=mark, sym=html.escape(r["symbol"]), side=r["type"],
-                        vol=ltr(format(r["volume"], "g")), pl=ltr(f"{pl:+,.2f}"), cur=cur),
+                        vol=ltr(format(r["volume"], "g")), pl=L.sp(ltr(f"{pl:+,.2f} {cur}")), cur=""),
                     L.t(lang, "pos_l2", prices=ltr(f"{_px(r['open'])} → {_px(r['price'])}"),
                         when=ltr(_hhmm(r["time"]))),
                     L.t(lang, "pos_l3", sl=ltr(_px(r["sl"])), tp=ltr(_px(r["tp"]))),
@@ -2237,14 +2268,22 @@ def _trades_view(user_id: int, login: str, key: str, tab: str) -> dict:
             losses = sum(1 for r in rows if r["net"] < 0)
             rate = round(100.0 * wins / len(rows))
             header += [L.t(lang, "tdy_summary", n=len(rows), w=wins, l=losses,
-                           v=ltr(f"{total:+,.2f} {cur}"), rate=rate, bar=_bar(wins, len(rows)))]
+                           v=L.sp(ltr(f"{total:+,.2f} {cur}")), rate=rate, bar=_bar(wins, len(rows)))]
+            quick_rows = [r for r in rows if _quick_secs(r) is not None]
+            if quick_rows:
+                quick_net = sum(r["net"] for r in quick_rows if r["net"] > 0)
+                header += [L.t(lang, "quick_summary", n=len(quick_rows),
+                               v=L.sp(ltr(f"{quick_net:+,.2f}")),
+                               pct=QUICK_RAIL_PCT,
+                               half=L.sp(ltr(f"{quick_net * QUICK_RAIL_PCT / 100:+,.2f} {cur}")))]
             for r in rows:
                 mark = "▲" if r["net"] > 0 else ("▼" if r["net"] < 0 else "▬")
+                q = _quick_secs(r)
                 blocks.append("\n".join([
                     L.t(lang, "trade_l1", mark=mark, sym=html.escape(r["symbol"]), side=r["type"],
-                        vol=ltr(format(r["volume"], "g")), pl=ltr(f"{r['net']:+,.2f}"), cur=cur),
+                        vol=ltr(format(r["volume"], "g")), pl=L.sp(ltr(f"{r['net']:+,.2f} {cur}")), cur=""),
                     L.t(lang, "trade_l2", prices=ltr(f"{_px(r['open'])} → {_px(r['close'])}"),
-                        times=ltr(f"{_hhmm(r['open_time'])} → {_hhmm(r['close_time'])}")),
+                        times=ltr(f"{_hhmm(r['open_time'])} → {_hhmm(r['close_time'])}" + (f" | ⚡ {q}s" if q is not None else ""))),
                 ]))
         text = "\n".join(_fit_blocks(header, blocks, lang) + _dashboard_footer(d, login, lang))
     return {"text": text, "reply_markup": _tabs_keyboard(lang, login, tab), "parse_mode": ParseMode.HTML}
@@ -2255,7 +2294,7 @@ def today_trades_view(user_id: int, login: str) -> dict:
 def yesterday_trades_view(user_id: int, login: str) -> dict:
     return _trades_view(user_id, login, "yesterday", "yst")
 
-TOPIC_KIND_LABELS = {"bias": "Bias", "trade": "Trades", "log": "Logs", "result": "Results", "alert": "Alerts", "public": "Public"}
+TOPIC_KIND_LABELS = {"bias": "Bias", "trade": "Trades", "log": "Logs", "result": "Results", "alert": "Alerts", "public": "Public", "analysis": "Analysis"}
 
 def topic_label(kind: str, lang: str = "en") -> str:
     if kind in TOPIC_KIND_LABELS:
@@ -2694,12 +2733,12 @@ def account_admin_detail_view(login: str) -> dict:
     return {"text": "\n".join(lines), "reply_markup": InlineKeyboardMarkup(kb_rows), "parse_mode": ParseMode.HTML}
 
 NOTIFY_LABELS = [("bias", "Bias"), ("trade", "Trades"),
-                 ("log", "Logs"), ("result", "Results"), ("alert", "Alerts"), ("public", "Public")]
+                 ("log", "Logs"), ("result", "Results"), ("alert", "Alerts"), ("public", "Public"), ("analysis", "Analysis")]
 
 def reporting_view() -> dict:
     chat_id = settings.get_chat_id()
     t = settings.get_threads()
-    topics_ok = all(t.get(k) for k in ("bias", "trade", "log", "result", "alert", "public"))
+    topics_ok = all(t.get(k) for k in ("bias", "trade", "log", "result", "alert", "public", "analysis"))
 
     lines = [
         f"📓 <b>Chat Journal</b>",
@@ -3166,20 +3205,20 @@ def common_dir_guide_linux_view() -> dict:
     ])
     return {"text": text, "reply_markup": kb, "parse_mode": ParseMode.HTML}
 
-TOPIC_SPECS = [("bias", "Bias"), ("trade", "Trades"), ("log", "Logs"), ("result", "Results"), ("alert", "Alerts"), ("public", "Public")]
+TOPIC_SPECS = [("bias", "Bias"), ("trade", "Trades"), ("log", "Logs"), ("result", "Results"), ("alert", "Alerts"), ("public", "Public"), ("analysis", "Analysis")]
 
 def _apply_group(chat_id_str: str, thread_ids: dict):
     settings.set_chat_id(chat_id_str)
     settings.set_threads(**thread_ids)
-    global CHAT_ID, THREAD_BIAS, THREAD_TRADE, THREAD_LOG, THREAD_RESULT, THREAD_ALERT, THREAD_PUBLIC, _EVENT_TYPE_TO_THREAD
+    global CHAT_ID, THREAD_BIAS, THREAD_TRADE, THREAD_LOG, THREAD_RESULT, THREAD_ALERT, THREAD_PUBLIC, THREAD_ANALYSIS, _EVENT_TYPE_TO_THREAD
     CHAT_ID = chat_id_str
-    THREAD_BIAS, THREAD_TRADE, THREAD_LOG, THREAD_RESULT, THREAD_ALERT, THREAD_PUBLIC = (
+    THREAD_BIAS, THREAD_TRADE, THREAD_LOG, THREAD_RESULT, THREAD_ALERT, THREAD_PUBLIC, THREAD_ANALYSIS = (
         thread_ids["bias"], thread_ids["trade"], thread_ids["log"], thread_ids["result"],
-        thread_ids["alert"], thread_ids["public"]
+        thread_ids["alert"], thread_ids["public"], thread_ids.get("analysis") or None
     )
     _EVENT_TYPE_TO_THREAD.update({
         "BIAS": THREAD_BIAS, "TRADE": THREAD_TRADE, "LOG": THREAD_LOG, "RESULT": THREAD_RESULT,
-        "ALERT": THREAD_ALERT,
+        "ALERT": THREAD_ALERT, "ANALYSIS": THREAD_ANALYSIS,
     })
 
 async def provision_group(bot, chat_id_str: str, force: bool = False) -> tuple[bool, str, InlineKeyboardMarkup | None]:
@@ -3385,6 +3424,14 @@ async def handle_admin_callback(update: Update, context: ContextTypes.DEFAULT_TY
     q = update.callback_query
     try:
         await _handle_admin_callback(update, context, data)
+    except BadRequest:
+        log.exception("Admin callback %r failed", data)
+    except (TimedOut, NetworkError) as e:
+        log.warning("Admin callback %r: Telegram did not answer in time (%s)", data, e.__class__.__name__)
+        try:
+            await q.answer(f"{G_BAD} Telegram is slow right now - tap again.")
+        except TelegramError:
+            pass
     except Exception:
         log.exception("Admin callback %r failed", data)
         try:
@@ -3680,8 +3727,13 @@ async def _handle_admin_callback(update: Update, context: ContextTypes.DEFAULT_T
                                          parse_mode=v["parse_mode"], disable_web_page_preview=True)
 
     elif data.startswith("ADM_PB"):
+        working = public_panel.needs_working(data)
+        if working:
+            await q.answer()
+            await show_working(q, working)
         res = await public_panel.handle_callback(data, uid, _pending)
-        await q.answer(res["answer"] or None, show_alert=res["alert"])
+        if not working:
+            await q.answer(res["answer"] or None, show_alert=res["alert"])
         thread_id = q.message.message_thread_id if getattr(q.message, "is_topic_message", False) else None
         for line in res["send"]:
             await context.bot.send_message(chat_id=q.message.chat_id, message_thread_id=thread_id,
@@ -3789,7 +3841,7 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             if not heysolo_db.is_admin(uid):
                 await msg.reply_text(f"{G_BAD} Admins only.")
                 return
-            if action == "pb_key":
+            if action in ("pb_key", "pb_sapi") or action.startswith(("pb_sec_", "pb_x_")):
                 try:
                     await msg.delete()
                 except Exception:
@@ -4575,7 +4627,7 @@ async def _recreate_missing_topic(bot, kind: str) -> int | None:
     current = settings.get_threads()
     current[kind] = new_id
     settings.set_threads(**current)
-    global THREAD_BIAS, THREAD_TRADE, THREAD_LOG, THREAD_RESULT, THREAD_ALERT, THREAD_PUBLIC
+    global THREAD_BIAS, THREAD_TRADE, THREAD_LOG, THREAD_RESULT, THREAD_ALERT, THREAD_PUBLIC, THREAD_ANALYSIS
     if kind == "bias":
         THREAD_BIAS = new_id
     elif kind == "trade":
@@ -4588,6 +4640,8 @@ async def _recreate_missing_topic(bot, kind: str) -> int | None:
         THREAD_ALERT = new_id
     elif kind == "public":
         THREAD_PUBLIC = new_id
+    elif kind == "analysis":
+        THREAD_ANALYSIS = new_id
     _EVENT_TYPE_TO_THREAD[kind.upper()] = new_id
     log.warning("Recreated the missing '%s' topic (new thread_id=%s) and saved it.", kind, new_id)
     return new_id
@@ -4640,6 +4694,12 @@ async def post_init(app: Application):
     async def _public_preview(token: str, photo: str, text: str):
         if not await public_send(app.bot, text=text, photo=photo, markup=public_kb(token)):
             raise RuntimeError("no chat reachable")
+    async def _public_x_manual(text: str, photo, url: str):
+        kb = InlineKeyboardMarkup([[InlineKeyboardButton("🐦 Post on X", url=url)]])
+        body = "X · tap the button, attach this chart, press Post\n\n" + text
+        if not await public_send(app.bot, text=body, photo=str(photo) if photo else None, markup=kb):
+            raise RuntimeError("no chat reachable")
+    public_targets.set_manual_hook(_public_x_manual)
     asyncio.create_task(watch_public(notify=_public_notify, preview=_public_preview))
     ea_settings.setup(
         roots_fn=lambda: list(ROOTS or [primary_root()]),
@@ -4668,6 +4728,18 @@ async def on_document(update: Update, context: ContextTypes.DEFAULT_TYPE):
     uid = update.effective_user.id
     doc = update.effective_message.document
     if not doc or not heysolo_db.is_admin(uid):
+        return
+    if (doc.file_name or "").lower().endswith(".session"):
+        note = await update.effective_message.reply_text("⏳ Importing the session...")
+        v = await public_panel.receive_session(context.bot, uid, doc, _pending)
+        for m in (update.effective_message, note):
+            try:
+                await m.delete()
+            except TelegramError:
+                pass
+        await context.bot.send_message(chat_id=update.effective_chat.id, text=v["text"],
+                                       reply_markup=v["reply_markup"], parse_mode=v["parse_mode"],
+                                       disable_web_page_preview=True)
         return
     if not backup_panel.wants_document(uid, _pending, doc.file_name or ""):
         return
@@ -4724,7 +4796,12 @@ def main():
     app = (
         Application.builder()
         .token(BOT_TOKEN)
-        .rate_limiter(AIORateLimiter())
+        .request(HTTPXRequest(connection_pool_size=64, connect_timeout=20.0, read_timeout=30.0,
+                              write_timeout=30.0, pool_timeout=15.0))
+        .get_updates_request(HTTPXRequest(connection_pool_size=4, connect_timeout=20.0, read_timeout=45.0,
+                                          write_timeout=30.0, pool_timeout=15.0))
+        .concurrent_updates(16)
+        .rate_limiter(AIORateLimiter(max_retries=3))
         .post_init(post_init)
         .build()
     )

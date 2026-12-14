@@ -5,7 +5,7 @@ import html
 import logging
 import time
 
-from telegram.error import TelegramError
+from telegram.error import BadRequest, NetworkError, TelegramError
 
 _LEVEL_EMOJI = {
     logging.DEBUG: "🔍",
@@ -80,6 +80,17 @@ class TelegramLogHandler(logging.Handler):
                 task.cancel()
         super().close()
 
+    async def _send_retry(self, bot, **kw):
+        for n in range(4):
+            try:
+                return await bot.send_message(**kw)
+            except BadRequest:
+                raise
+            except NetworkError:
+                if n == 3:
+                    raise
+                await asyncio.sleep(1.5 * (n + 1))
+
     async def _worker(self):
         warned_no_chat = False
         while True:
@@ -98,7 +109,8 @@ class TelegramLogHandler(logging.Handler):
                 continue
             warned_no_chat = False
             try:
-                await bot.send_message(
+                await self._send_retry(
+                    bot,
                     chat_id=chat_id,
                     message_thread_id=thread_id or None,
                     text=text,

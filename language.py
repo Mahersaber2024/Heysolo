@@ -143,6 +143,7 @@ TEXTS = {
         "topic_result": "Results",
         "topic_alert": "Alerts",
         "topic_public": "Public",
+        "topic_analysis": "Analysis",
 
         "dest_dm": "📩 here in this chat",
         "dest_group": "👥 group <code>{chat}</code>",
@@ -386,6 +387,7 @@ TEXTS = {
         "topic_result": "نتایج",
         "topic_alert": "هشدارها",
         "topic_public": "عمومی",
+        "topic_analysis": "آنالیز",
 
         "dest_dm": "📩 همین‌جا در این چت",
         "dest_group": "👥 گروه <code>{chat}</code>",
@@ -624,6 +626,7 @@ TEXTS["en"].update({
     "tdy_title": "📅 <b>Today's trades</b> · <b>{login}</b>",
     "tdy_none": "⋯ No closed trades today yet.",
     "tdy_summary": "<i>{n} closed · ▲ {w} · ▼ {l}</i>\nNet <b>{v}</b>\n{bar} <b>{rate}%</b> win rate",
+    "quick_summary": "⚡ <b>{n}</b> closed in under 1 min",
     "list_more": "… and {n} more not shown",
     "btn_yesterday": "🕘 Yesterday",
     "yst_title": "🕘 <b>Yesterday's trades</b> · <b>{login}</b>",
@@ -760,6 +763,7 @@ TEXTS["fa"].update({
     "tdy_title": "📅 <b>معاملات امروز</b> · <b>{login}</b>",
     "tdy_none": "⋯ امروز هنوز معامله‌ای بسته نشده.",
     "tdy_summary": "<i>{n} معامله بسته · ▲ {w} · ▼ {l}</i>\nمجموع <b>{v}</b>\n{bar} <b>{rate}%</b> نرخ برد",
+    "quick_summary": "⚡ <b>{n}</b> معامله زیر ۱ دقیقه بسته شد",
     "list_more": "… و {n} مورد دیگر نمایش داده نشد",
     "btn_yesterday": "🕘 دیروز",
     "yst_title": "🕘 <b>معاملات دیروز</b> · <b>{login}</b>",
@@ -850,6 +854,10 @@ def variants(key) -> set:
 
 def ltr(value) -> str:
     return f"{_LRI}{value}{_PDI}"
+
+
+def sp(value) -> str:
+    return f"<tg-spoiler>{value}</tg-spoiler>"
 
 
 def ago(lang, seconds) -> str:
