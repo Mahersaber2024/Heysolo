@@ -3,7 +3,7 @@
 import html
 import time
 
-from language import t, ltr
+from language import t, ltr, sp
 
 RULE = "─" * 27
 E_MET, E_PROGRESS, E_BREACHED, E_UNKNOWN = "✅", "⏳", "❌", "⚪"
@@ -102,9 +102,9 @@ def format_prop_panel_message(login, read_dashboard, dashboard_footer, lang="en"
     yesterday = f"${data['yesterday_balance']:,.2f}" if money_symbol == "$" else f"{data['yesterday_balance']:,.2f}{money_symbol}"
     lines.append(t(lang, "pp_trading_day", n=data['trading_days']))
     lines.append(t(lang, "pp_initial", v=ltr(initial)))
-    lines.append(t(lang, "pp_current", v=ltr(balance)))
+    lines.append(t(lang, "pp_current", v=sp(ltr(balance))))
     if data.get("yesterday_balance"):
-        lines.append(t(lang, "pp_yesterday_bal", v=ltr(yesterday)))
+        lines.append(t(lang, "pp_yesterday_bal", v=sp(ltr(yesterday))))
 
     today_pct, week_pct = data["today_gain_pct"], data["week_gain_pct"]
     yesterday_pct = data["yesterday_gain_pct"]
@@ -120,13 +120,13 @@ def format_prop_panel_message(login, read_dashboard, dashboard_footer, lang="en"
 
     lines.append("")
     rows = [
-        (t(lang, "pp_today"), today_pct, f"{today_pct:+.2f}% / {money(today_usd)}"),
-        (t(lang, "pp_yesterday"), yesterday_pct, f"{yesterday_pct:+.2f}% / {money(yesterday_usd)}"),
-        (t(lang, "pp_week"), week_pct, f"{week_pct:+.2f}% / {money(week_usd)}"),
-        (t(lang, "pp_max_day_drop"), max_day_pct, f"{max_day_pct:.2f}% / {money(max_day_usd)}"),
-        (t(lang, "pp_total_drop"), total_pct, f"{total_pct:.2f}% / {money(total_usd)}"),
+        (t(lang, "pp_today"), today_pct, f"{today_pct:+.2f}% / ", money(today_usd)),
+        (t(lang, "pp_yesterday"), yesterday_pct, f"{yesterday_pct:+.2f}% / ", money(yesterday_usd)),
+        (t(lang, "pp_week"), week_pct, f"{week_pct:+.2f}% / ", money(week_usd)),
+        (t(lang, "pp_max_day_drop"), max_day_pct, f"{max_day_pct:.2f}% / ", money(max_day_usd)),
+        (t(lang, "pp_total_drop"), total_pct, f"{total_pct:.2f}% / ", money(total_usd)),
     ]
-    for label, value, formatted in rows:
-        lines.append(f"{label} {_dot_bar(value, scale)} {ltr(formatted)}")
+    for label, value, pct_text, usd_text in rows:
+        lines.append(f"{label} {_dot_bar(value, scale)} {ltr(pct_text + sp(usd_text))}")
     lines += dashboard_footer(data, login)
     return "\n".join(lines)

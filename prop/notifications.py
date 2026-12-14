@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
 import language
-from language import t, ltr
+from language import t, ltr, sp
 
 log = logging.getLogger("heysolo_prop_notifications")
 NY_TZ = ZoneInfo("America/New_York")
@@ -160,7 +160,7 @@ def format_alert(login, data, event, lang="en"):
         ]
     lines += [
         "",
-        t(lang, "n_balance", v=ltr(_money(data.get('balance'), currency))),
+        t(lang, "n_balance", v=sp(ltr(_money(data.get('balance'), currency)))),
     ]
     return "\n".join(lines)
 

@@ -84,4 +84,5 @@ def caption_key(cfg: dict, dest: dict) -> str:
 
 
 def same_dest(a: dict, b: dict) -> bool:
-    return a.get("peer") == b.get("peer") and (a.get("topic") or None) == (b.get("topic") or None)
+    from . import targets
+    return targets.identity(a) == targets.identity(b)

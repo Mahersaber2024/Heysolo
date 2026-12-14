@@ -14,7 +14,7 @@ from pathlib import Path
 from ai import motivation
 from session import manager as sessions
 
-from . import config
+from . import config, targets
 
 log = logging.getLogger("publisher")
 _last_post = 0.0
@@ -84,7 +84,9 @@ def pick_session(cfg: dict) -> str:
 
 async def build_caption(cfg: dict, symbol: str, tf: str, lang: str | None = None, prompt: str = "") -> tuple[str, str]:
     line, err = await motivation.make(cfg.get("ai") or {}, lang or cfg["language"], symbol, tf, prompt)
-    return (line + (f"\n#{symbol}" if symbol else "")), err
+    if err or not line:
+        return "", err or "AI returned an empty caption"
+    return (line + (f"\n#{symbol}" if symbol else "")), ""
 
 
 def precheck(cfg: dict, photo: Path) -> str:
@@ -93,8 +95,8 @@ def precheck(cfg: dict, photo: Path) -> str:
         return "public posting is OFF"
     if not dests:
         return "no active destinations (Admin › Public Poster)"
-    if not pick_session(cfg):
-        return "no usable session (/pub_login or /pub_session)"
+    if targets.needs_session(dests) and not pick_session(cfg):
+        return "no usable session (Admin › Public Poster › Session)"
     if not photo.is_file():
         return f"screenshot not found: {photo}"
     return ""
@@ -105,28 +107,27 @@ async def send_now(photo: Path, symbol: str, tf: str, cfg: dict, captions: dict 
     name = pick_session(cfg)
     captions = dict(captions or {})
     failed, ok = [], 0
-    ai_errs: list[str] = []
     t_cap = t_up = 0.0
     for d in dests:
         key = config.caption_key(cfg, d)
+        err = ""
         if key not in captions:
             t0 = time.monotonic()
-            captions[key], ai_err = await build_caption(cfg, symbol, tf, config.dest_lang(cfg, d), config.dest_prompt(d))
-            if ai_err and not ai_err.startswith("AI is not set up") and ai_err not in ai_errs:
-                ai_errs.append(ai_err)
+            captions[key], err = await build_caption(cfg, symbol, tf, config.dest_lang(cfg, d), config.dest_prompt(d))
             t_cap += time.monotonic() - t0
+        if not captions[key]:
+            failed.append(f"✖ {targets.label(d)}: NOT posted, AI caption failed: {err or 'no caption'}"[:300])
+            continue
         t0 = time.monotonic()
         try:
-            await sessions.send(name, d, captions[key], photo)
+            await targets.send(name, d, captions[key], photo)
             ok += 1
         except Exception as e:
-            log.warning("public post to %s failed: %s", sessions.target_label(d), e)
-            failed.append(f"✖ {sessions.target_label(d)}: {type(e).__name__} {str(e)[:100]}")
+            log.warning("public post to %s failed: %s", targets.label(d), e)
+            failed.append(f"✖ {targets.label(d)}: {type(e).__name__} {str(e)[:100]}")
         t_up += time.monotonic() - t0
     msg = f"{'✔' if not failed else '✖'} {symbol} · sent {ok}/{len(dests)}"
     msg += f"\n⏱ {lead}caption {t_cap:.1f}s · upload {t_up:.1f}s"
-    if ai_errs:
-        msg += "\n⚠ AI caption failed, built-in line used: " + "; ".join(ai_errs)[:200]
     if failed:
         msg += "\n" + "\n".join(failed)
     return msg
@@ -140,24 +141,27 @@ def group_dests(cfg: dict, dests: list) -> dict:
     groups: dict[str, dict] = {}
     for d in dests:
         g = groups.setdefault(config.caption_key(cfg, d), {"lang": config.dest_lang(cfg, d), "prompt": config.dest_prompt(d), "labels": []})
-        g["labels"].append(sessions.target_label(d))
+        g["labels"].append(targets.label(d))
     return groups
 
 
 def preview_text(job: dict) -> str:
     line = "━━━━━━━━━━━━━━"
-    body = "\n\n".join(f"{job['captions'][key]}\n{line}\n➤ {', '.join(g['labels'])}" for key, g in job["groups"].items())
-    if job.get("ai_err"):
-        body += f"\n\n⚠ AI caption failed, built-in line used: {job['ai_err']}"
+    errs = job.get("errs") or {}
+    parts = []
+    for key, g in job["groups"].items():
+        cap = job["captions"].get(key) or f"⚠ AI caption failed, NOT posted: {errs.get(key) or 'no caption'}"
+        parts.append(f"{cap}\n{line}\n➤ {', '.join(g['labels'])}")
+    body = "\n\n".join(parts)
     return body + (f"\n\n⏱ {job['lead']}" if job.get("lead") else "")
 
 
 async def fill(job: dict, cfg: dict) -> None:
-    job["ai_err"] = ""
+    job["errs"] = {}
     for key, g in job["groups"].items():
-        job["captions"][key], ai_err = await build_caption(cfg, job["symbol"], job["tf"], g["lang"], g["prompt"])
-        if ai_err and not ai_err.startswith("AI is not set up") and not job["ai_err"]:
-            job["ai_err"] = ai_err[:200]
+        job["captions"][key], err = await build_caption(cfg, job["symbol"], job["tf"], g["lang"], g["prompt"])
+        if err:
+            job["errs"][key] = err[:200]
 
 
 async def regen(token: str) -> str | None:
