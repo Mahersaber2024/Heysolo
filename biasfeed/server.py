@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import errno
+import hashlib
 import ipaddress
 import logging
 import os
@@ -102,6 +103,23 @@ def is_cloudflare_ip(ip: str) -> bool:
     return any(a in n for n in CF_NETS)
 
 
+def make_etag(text: str) -> str:
+    stable = "\n".join(ln for ln in text.splitlines() if not ln.startswith("#AGE="))
+    return '"' + hashlib.sha256(stable.encode("utf-8")).hexdigest()[:24] + '"'
+
+
+def etag_matches(header: str | None, etag: str) -> bool:
+    if not header or not etag:
+        return False
+    for part in header.split(","):
+        p = part.strip()
+        if p.startswith("W/"):
+            p = p[2:]
+        if p == etag:
+            return True
+    return False
+
+
 def now_iso() -> str:
     return datetime.now().isoformat(timespec="seconds")
 
@@ -176,8 +194,12 @@ def allow_list_url(cfg: dict | None = None) -> str:
     return base_url(cfg)
 
 
+TOKEN_LEN = 10
+_TOKEN_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
+
+
 def new_token() -> str:
-    return "".join(c for c in secrets.token_urlsafe(32) if c.isalnum())[:22]
+    return "".join(secrets.choice(_TOKEN_ALPHABET) for _ in range(TOKEN_LEN))
 
 
 def create_link(name: str = "") -> dict:
@@ -416,6 +438,11 @@ def _parse_objects(path: Path) -> dict:
         elif ln.startswith("#S="):
             name = ln[3:]
             cur = out["syms"].setdefault(name, []) if _SYM_RE.match(name) else None
+        elif cur is not None and ln.startswith("S|") and len(ln) <= _OBJ_MAX_LEN:
+            cur[:] = [x for x in cur if not x.startswith("S|")]          # Steps settings of Liquidity Hunter (S|back|size|tf1|tf2|clr1|clr2|offset|E|list1|list2|tf0|clr0|list0): the ATM card needs it, it was dropped here
+            cur.append(ln)
+        elif cur is not None and ln.startswith("Z|") and len(ln) <= _OBJ_MAX_LEN and len(cur) < _OBJ_MAX_LINES + 64:
+            cur.append(ln)
         elif cur is not None and ln.startswith(("O|", "L|")) and len(ln) <= _OBJ_MAX_LEN and len(cur) < _OBJ_MAX_LINES:
             cur.append(ln)
     return out
@@ -545,12 +572,149 @@ def handle_public(token: str, qs: dict, client_ip: str, via: str) -> tuple[int, 
     return request_public(link, login, (qs.get("s") or [""])[0], (qs.get("t") or [""])[0].upper())
 
 
-def handle_request(method: str, raw_path: str, client_ip: str, via: str = "") -> tuple[int, str]:
+
+# ---- Steps / manual Apex from Hey Solo ATM (another computer) -> Liquidity Hunter on THIS server.
+#      Same way as "Send public": POST /feed/<token>/steps?l=<login>, body = the CMD=STEPS file. The server writes it straight into
+#      the Commands folder of the running Liquidity Hunter (steps_<login>_*.req), which polls that folder. No Bridge is needed on the server.
+STEPS_BODY_MAX = 4096
+STEPS_COOLDOWN = 0.2
+_STEPS_KEYS = {"CMD", "AT", "SYMBOL", "BACK", "SIZE", "TF0", "TF1", "TF2", "CLR0", "CLR1", "CLR2", "APEXBUY", "APEXSELL"}   # TF0/CLR0 = TF 1 row, TF2/CLR2 = TF 0 row (TF1/CLR1 are not used any more)
+_STEPS_NUMERIC = {"BACK", "SIZE"}
+_STEPS_SAFE = {"TF0", "TF1", "TF2", "CLR0", "CLR1", "CLR2", "APEXBUY", "APEXSELL"}
+_SAFE_VALUE_RE = re.compile(r"^[A-Za-z0-9._|\-]{0,64}$")
+_steps_last: dict[str, float] = {}
+_steps_lock = threading.Lock()
+
+
+def _steps_clean(body: str) -> dict | None:
+    kv: dict[str, str] = {}
+    for ln in (body or "").replace("\r", "").split("\n"):
+        if "=" not in ln:
+            continue
+        k, v = ln.split("=", 1)
+        k = k.strip()
+        if k in _STEPS_KEYS and len(v) <= 128:
+            v = v.strip()
+            if k == "SYMBOL" and not _SYM_RE.match(v):
+                return None
+            if k in _STEPS_NUMERIC and not _NUM_RE.match(v):
+                return None
+            if k in _STEPS_SAFE and not _SAFE_VALUE_RE.match(v):
+                return None
+            kv[k] = v
+    return kv if kv.get("CMD") == "STEPS" else None
+
+
+def handle_steps(method: str, token: str, qs: dict, body: str, client_ip: str, via: str) -> tuple[int, str]:
+    link = _find_link(token)
+    if not link:
+        return 403, f"{MARK} invalid or revoked feed link\n"
+    if not link.get("enabled", True):
+        return 403, f"{MARK} feed link paused\n"
+    login = (qs.get("l") or [""])[0]
+    _seen(link["id"], login if _LOGIN_RE.match(login) else "", client_ip, via)
+    kv = _steps_clean(body)
+    if kv is None:
+        return 400, f"{MARK} ERR not a steps command\n"
+    with _steps_lock:
+        if time.time() - _steps_last.get(link["id"], 0.0) < STEPS_COOLDOWN:
+            return 429, f"{MARK} ERR too many commands\n"
+        _steps_last[link["id"]] = time.time()
+    rows = [r for r in active_sources() if r["age"] <= STALE_SEC]
+    if not rows:
+        return 503, f"{MARK} ERR Liquidity Hunter is offline\n"
+    mine = [r for r in rows if r["login"] == login]
+    src = min(mine or rows, key=lambda r: r["age"])
+    folder = Path(src["root"]) / "HeySolo" / "TelegramBridge" / "Commands"
+    name = f"steps_{src['login']}_{int(time.time() * 1000) % 2147483647}_{os.getpid() % 1000}"
+    at = int(time.time() + time.localtime().tm_gmtoff)   # the clock Liquidity Hunter compares with (its TimeLocal), not the ATM's
+    out = ["CMD=STEPS", f"AT={at}"] + [f"{k}={v}" for k, v in kv.items() if k not in ("CMD", "AT")]
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        give_to_mt5(folder.parent, 0o2775)
+        give_to_mt5(folder, 0o2775)
+        tmp = folder / f"{name}.tmp"
+        tmp.write_text("\n".join(out) + "\n", encoding="utf-8")
+        give_to_mt5(tmp, 0o664)
+        os.replace(tmp, folder / f"{name}.req")
+        give_to_mt5(folder / f"{name}.req", 0o664)
+        for old in folder.glob("steps_*.req"):           # Liquidity Hunter not running: do not pile up
+            try:
+                if time.time() - old.stat().st_mtime > 120:
+                    old.unlink(missing_ok=True)
+            except OSError:
+                continue
+    except OSError as e:
+        log.warning("biasfeed: steps command not written: %s", e)
+        return 500, f"{MARK} ERR cannot reach Liquidity Hunter\n"
+    return 200, f"{MARK} OK delivered -> account {src['login']}\n"
+
+
+ANALYSIS_MAX = 10 * 1024 * 1024
+ANALYSIS_COOLDOWN = 1.0
+_PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+_TEXT_BAD_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+_analysis_last: dict[str, float] = {}
+_analysis_lock = threading.Lock()
+
+
+def handle_analysis(token: str, qs: dict, raw: bytes, too_big: bool, client_ip: str, via: str) -> tuple[int, str]:
+    link = _find_link(token)
+    if not link:
+        return 403, f"{MARK} invalid or revoked feed link\n"
+    if not link.get("enabled", True):
+        return 403, f"{MARK} feed link paused\n"
+    login = (qs.get("l") or [""])[0]
+    _seen(link["id"], login if _LOGIN_RE.match(login) else "", client_ip, via)
+    if too_big:
+        return 413, f"{MARK} ERR picture too large\n"
+    if not raw.startswith(_PNG_MAGIC):
+        return 400, f"{MARK} ERR not a PNG picture\n"
+    with _analysis_lock:
+        if time.time() - _analysis_last.get(link["id"], 0.0) < ANALYSIS_COOLDOWN:
+            return 429, f"{MARK} ERR wait a moment\n"
+        _analysis_last[link["id"]] = time.time()
+    roots = common_roots()
+    if not roots:
+        return 500, f"{MARK} ERR no MT5 Common folder on this server\n"
+    account = login if _LOGIN_RE.match(login) else ""
+    text = _TEXT_BAD_RE.sub("", (qs.get("x") or [""])[0]).replace("\r", "").strip()[:300] or "Analysis"
+    stamp = f"{int(time.time() * 1000) % 2147483647}_{secrets.randbelow(32768)}"
+    photo_name = f"analysis_{account or '0'}_{stamp}.png"
+    bridge = Path(roots[0]) / "HeySolo" / "TelegramBridge"
+    photos = bridge / "Photos"
+    outbox = bridge / "Outbox"
+    try:
+        photos.mkdir(parents=True, exist_ok=True)
+        outbox.mkdir(parents=True, exist_ok=True)
+        photo_tmp = photos / f"{photo_name}.tmp"
+        photo_tmp.write_bytes(raw)
+        os.replace(photo_tmp, photos / photo_name)
+        evt_tmp = outbox / f"{stamp}.tmp"
+        evt_tmp.write_text(
+            f"TYPE=ANALYSIS\nPHOTO=HeySolo\\TelegramBridge\\Photos\\{photo_name}\nACCOUNT={account}\n---\n{text}",
+            encoding="utf-8",
+        )
+        os.replace(evt_tmp, outbox / f"{stamp}.evt")
+    except OSError as e:
+        log.warning("biasfeed: analysis picture not stored: %s", e)
+        return 500, f"{MARK} ERR cannot store the picture\n"
+    return 200, f"{MARK} OK queued analysis picture\n"
+
+
+def handle_request(method: str, raw_path: str, client_ip: str, via: str = "", body: str = "",
+                   raw: bytes = b"", too_big: bool = False) -> tuple[int, str]:
     parts = urlsplit(raw_path or "/")
     path = parts.path
     if path.startswith(ACME_PREFIX):
         body = acme_challenge(path)
         return (200, body.decode("ascii", "ignore")) if body is not None else (404, "not found\n")
+    if path.startswith(FEED_PREFIX):
+        segs = path[len(FEED_PREFIX):].strip("/").split("/")
+        if len(segs) == 2 and segs[1] == "steps" and method == "POST":
+            return handle_steps(method, segs[0], parse_qs(parts.query), body, client_ip, via)
+        if len(segs) == 2 and segs[1] == "analysis" and method == "POST":
+            return handle_analysis(segs[0], parse_qs(parts.query), raw, too_big, client_ip, via)
     if method == "POST" and path.startswith(FEED_PREFIX):
         segs = path[len(FEED_PREFIX):].strip("/").split("/")
         if len(segs) == 2 and segs[1] == "public":
@@ -588,25 +752,67 @@ class _Handler(BaseHTTPRequestHandler):
         return peer
 
     def _via(self) -> tuple[str, str]:
-        if (self.headers.get("X-HS-Via") or "").lower() == "mirror":
+        peer = self.client_address[0] if self.client_address else ""
+        if (self.headers.get("X-HS-Via") or "").lower() == "mirror" and is_cloudflare_ip(peer):
             real = re.sub(r"[^0-9a-fA-F:.]", "", self.headers.get("X-HS-Client-IP") or "")[:45]
             return (real or self._ip()), "mirror"
         return self._ip(), ""
 
     def _answer(self, method: str) -> None:
         ip, via = self._via()
-        status, text = handle_request(method, self.path or "/", ip, via)
+        body = ""
+        raw = b""
+        too_big = False
+        if method == "POST":
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                n = 0
+            if urlsplit(self.path or "/").path.endswith("/analysis"):
+                if n > ANALYSIS_MAX:
+                    too_big = True
+                elif n > 0:
+                    try:
+                        raw = self.rfile.read(n)
+                    except (OSError, ssl.SSLError):
+                        raw = b""
+            elif 0 < n <= STEPS_BODY_MAX:
+                body = self.rfile.read(n).decode("utf-8", "ignore")
+        status, text = handle_request(method, self.path or "/", ip, via, body, raw, too_big)
+        if status == 200 and method == "GET":                                   # long-poll: the Bridge says "tell me when it changes" (wm = max wait, ms) -> answer the moment the objects differ from its ETag
+            sp = urlsplit(self.path or "/")
+            q = parse_qs(sp.query)
+            inm = self.headers.get("If-None-Match")
+            if inm and "o" in q and "wm" in q and sp.path.startswith(FEED_PREFIX):
+                try:
+                    wait = min(max(int((q["wm"] or ["0"])[0]), 0), 2000) / 1000.0
+                except ValueError:
+                    wait = 0.0
+                end = time.time() + wait
+                while time.time() < end and etag_matches(inm, make_etag(text)):
+                    time.sleep(0.04)
+                    status, text = handle_request(method, self.path or "/", ip, via, body)
+                    if status != 200:
+                        break
         data = text.encode("utf-8")
+        etag = ""
+        if status == 200 and method in ("GET", "HEAD") and urlsplit(self.path or "/").path.startswith(FEED_PREFIX):
+            etag = make_etag(text)
+            if etag_matches(self.headers.get("If-None-Match"), etag):
+                status, data = 304, b""
         self.send_response(status)
         self.send_header("Content-Type", "text/plain; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
+        if etag:
+            self.send_header("ETag", etag)
         self.send_header("Cache-Control", "no-store, no-transform, max-age=0")
         self.send_header("CDN-Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Robots-Tag", "noindex")
         self.send_header("Connection", "close")
         self.close_connection = True
         self.end_headers()
-        if method != "HEAD":
+        if method != "HEAD" and status != 304:
             try:
                 self.wfile.write(data)
             except (BrokenPipeError, ConnectionResetError, ssl.SSLError):

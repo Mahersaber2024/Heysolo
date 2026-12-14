@@ -17,25 +17,6 @@ LANG_LABELS = {
     "ru": "Русский", "de": "Deutsch", "es": "Español", "fr": "Français",
 }
 
-FALLBACK = {
-    "fa": [
-        "صبر و انضباط، بزرگ‌ترین سرمایه‌ی یک معامله‌گر است.",
-        "بازار هر روز فرصت تازه‌ای می‌دهد؛ مهم این است که آماده باشی.",
-        "مدیریت ریسک امروز، آرامش فردای تو را می‌سازد.",
-        "پیروزی در بازار نتیجه‌ی تکرار درست است، نه شانس.",
-        "هر چارت یک درس دارد؛ فقط باید با دقت نگاهش کرد.",
-        "آرام بمان، به برنامه‌ات وفادار باش و بگذار زمان کارش را بکند.",
-    ],
-    "en": [
-        "Discipline beats prediction, every single time.",
-        "Protect your capital first; the opportunities will keep coming.",
-        "Patience is a position, too.",
-        "Consistency turns small edges into big results.",
-        "Trade the plan, not the emotion.",
-        "Every chart is a lesson for those calm enough to read it.",
-    ],
-}
-
 SYSTEM = (
     "You write one short motivational sentence for a trader's public Telegram channel post that shows a chart screenshot. "
     "Write it in {language}. Exactly one sentence, at most 160 characters. "
@@ -71,13 +52,9 @@ def system_prompt(lang: str, prompt: str = "") -> str:
     return text if "{language}" in base else text + f" Write it in {language}."
 
 
-def fallback(lang: str) -> str:
-    return random.choice(FALLBACK.get(lang) or FALLBACK["en"])
-
-
 async def make(cfg: dict, lang: str, symbol: str = "", tf: str = "", prompt: str = "") -> tuple[str, str]:
     if not client.configured(cfg):
-        return fallback(lang), "AI is not set up"
+        return "", "AI is not set up (Admin › Public Poster › AI caption)"
     user = "Write the sentence now."
     if symbol:
         user = f"The chart is {symbol}{' on ' + tf if tf else ''}. Write the sentence now. You do not need to mention the symbol."
@@ -90,8 +67,9 @@ async def make(cfg: dict, lang: str, symbol: str = "", tf: str = "", prompt: str
         text = await client.chat(cfg, system_prompt(lang, prompt), user)
     except client.AIError as e:
         log.warning("AI caption failed: %s", e)
-        return fallback(lang), str(e)
+        return "", str(e)
     line = " ".join(text.split()).strip('"“”«»')
-    if line:
-        seen.append(line[:160])
+    if not line:
+        return "", "AI returned an empty caption"
+    seen.append(line[:160])
     return line[:300], ""

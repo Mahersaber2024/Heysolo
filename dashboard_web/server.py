@@ -381,6 +381,7 @@ def save_alert(login: str, text: str) -> dict | None:
 
 _avatar_cache: dict = {}
 NAV_FILE = Path(__file__).resolve().parent / "tgnav.html"
+NAV_NAME = "tgnav.html"
 
 
 def _tg_api(method: str, **params) -> dict:
@@ -416,11 +417,13 @@ def avatar_bytes(uid: int) -> bytes:
 
 
 def nav_block() -> str:
-    try:
-        return NAV_FILE.read_text(encoding="utf-8")
-    except OSError as e:
-        log.warning("dashboard: could not read %s: %s", NAV_FILE.name, e)
-        return ""
+    for path in (static_dir() / NAV_NAME, NAV_FILE):
+        try:
+            return path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+    log.warning("dashboard: could not read %s", NAV_NAME)
+    return ""
 
 
 def logins_for(uid: int) -> list[str]:
