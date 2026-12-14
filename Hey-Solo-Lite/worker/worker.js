@@ -278,6 +278,10 @@ const num = (v, d = 0) => { if (v === undefined || v === null || v === "") retur
 const money = (v, dp = 2) => num(v).toLocaleString("en-US", { minimumFractionDigits: dp, maximumFractionDigits: dp });
 const signed = (v) => (num(v) >= 0 ? "+" : "-") + money(Math.abs(num(v)));
 const signedUsd = (v) => (num(v) < 0 ? "-" : "") + "$" + money(Math.abs(num(v)));
+const sp = (x) => `<tg-spoiler>${x}</tg-spoiler>`;
+const spUsdText = (x) => String(x ?? "").replace(/[-+]?\$\s?[\d,]+(?:\.\d+)?|[-+]?[\d,]+(?:\.\d+)?\s?USD\b/g, (m) => sp(m));
+const QUICK_RAIL_PCT = 50;
+const quickSec = (r) => { const o = journalTime(r.openTime), c = journalTime(r.closeTime); if (!o || !c) return null; const d = c - o; return d >= 0 && d < 60 ? d : null; };
 const pxFmt = (v) => { v = num(v); if (!v) return "-"; const [w, f = ""] = v.toFixed(5).replace(/0+$/, "").split("."); return `${w}.${f.padEnd(2, "0")}`; };
 const hhmm = (t) => { t = String(t || ""); return t.length >= 16 ? t.slice(11, 16) : t; };
 const bar10 = (cur, lim) => { const n = lim > 0 ? Math.round(Math.max(0, Math.min(cur / lim, 1)) * 10) : 0; return "▰".repeat(n) + "▱".repeat(10 - n); };
@@ -323,16 +327,16 @@ function propText(a) {
     const f = (x) => unit === "%" ? x.toFixed(2) + "%" : x.toFixed(0);
     lines.push(`${em} ${label} ${bar10(cur, lim)} <b>${f(cur)}</b> / ${f(lim)} ${stMark(st)}`);
   }
-  lines.push(`▸ <i>Trading day ${d.days.cur}</i>`, `▸ <i>Initial balance ${signedUsd(d.init).replace("+", "")}</i>`, `▸ <i>Current balance ${signedUsd(d.balance)}</i>`, `▸ <i>Yesterday balance ${signedUsd(d.yBal)}</i>`, "");
+  lines.push(`▸ <i>Trading day ${d.days.cur}</i>`, `▸ <i>Initial balance ${signedUsd(d.init).replace("+", "")}</i>`, `▸ <i>Current balance ${sp(signedUsd(d.balance))}</i>`, `▸ <i>Yesterday balance ${sp(signedUsd(d.yBal))}</i>`, "");
   const rows = [["Today", d.today, 1], ["Yesterday", d.yesterday, 1], ["This week", d.week, 1], ["Max day drop", d.maxDrop, -1], ["Total drop", d.totalDrop, -1]];
   const scale = Math.max(...rows.map(r => Math.abs(r[1].usd)));
   for (const [label, v, sg] of rows) {
     const usd = sg < 0 ? -Math.abs(v.usd) : v.usd, pct = sg < 0 ? -Math.abs(v.pct) : v.pct;
-    lines.push(`${label} ${dotBar(usd, scale)} ${pct >= 0 ? "+" : "-"}${Math.abs(pct).toFixed(2)}% / ${signedUsd(usd)}`);
+    lines.push(`${label} ${dotBar(usd, scale)} ${pct >= 0 ? "+" : "-"}${Math.abs(pct).toFixed(2)}% / ${sp(signedUsd(usd))}`);
   }
   const extra = [];
-  if (isTrue(d.dstop.enabled)) extra.push(`▸ <i>Daily loss stop ${money(d.dstop.usedUsd)} / ${money(d.dstop.maxUsd)} USD · ${esc(d.dstop.status || "")}</i>`);
-  if (isTrue(d.dlock.enabled)) extra.push(`▸ <i>Daily profit lock ${money(d.dlock.usedUsd)} / ${money(d.dlock.maxUsd)} USD · ${esc(d.dlock.status || "")}</i>`);
+  if (isTrue(d.dstop.enabled)) extra.push(`▸ <i>Daily loss stop ${sp(money(d.dstop.usedUsd))} / ${sp(money(d.dstop.maxUsd))} USD · ${esc(d.dstop.status || "")}</i>`);
+  if (isTrue(d.dlock.enabled)) extra.push(`▸ <i>Daily profit lock ${sp(money(d.dlock.usedUsd))} / ${sp(money(d.dlock.maxUsd))} USD · ${esc(d.dlock.status || "")}</i>`);
   if (num(d.inact.maxDays) > 0) extra.push(`▸ <i>Inactivity ${num(d.inact.currentDays)} / ${num(d.inact.maxDays)} days · ${esc(d.inact.status || "")}</i>`);
   if (extra.length) lines.push("", ...extra);
   lines.push("", `<i>updated ${esc(d.updated)}</i>`);
@@ -419,7 +423,7 @@ function runReason(x) {
   let v = runShort(x.value);
   if (/^(BLOCK|PAUSED)/i.test(v) && x.tip) v = x.tip;
   const name = `<b>${esc(runLabel(x.label))}</b>`;
-  return !v || runOff(v) ? name : `${name} <i>(${esc(v)})</i>`;
+  return !v || runOff(v) ? name : `${name} <i>(${spUsdText(esc(v))})</i>`;
 }
 function runningText(a, full = false) {
   const r = a.running || {}, l = r.link || {}, age = ageSec(a.updated_at);
@@ -443,7 +447,7 @@ function runningText(a, full = false) {
     for (const g of groups) {
       const rows = g.rows || [], w = rows.length ? Math.max(...rows.map(x => String(x.label).length)) : 0;
       const blk = [`${runIcon(g.title)} <b>${esc(String(g.title).trim())}</b>`,
-        ...rows.map(x => `▸ <b>${esc(x.label)}</b> ${"‧".repeat(w - String(x.label).length + 3)} <i>${esc(x.value)}</i>`), RUN_THIN];
+        ...rows.map(x => `▸ <b>${esc(x.label)}</b> ${"‧".repeat(w - String(x.label).length + 3)} <i>${spUsdText(esc(x.value))}</i>`), RUN_THIN];
       const bl = blk.join("\n").length + 1;
       if (len + bl > 3800) break;
       len += bl; fl.push(...blk);
@@ -471,12 +475,12 @@ function runningText(a, full = false) {
     lines.push(RUN_RULE, "▣ <b>Gates in use</b>");
     for (const x of meters) {
       const mark = x.state === 3 || x.ratio >= 1 ? "✕" : x.state === 2 || x.ratio >= 0.8 ? "▲" : "✓";
-      lines.push(`${runBar(x.ratio)} ${esc(runLabel(x.label))} <b>${esc(runShort(x.value))}</b> ${mark}`);
+      lines.push(`${runBar(x.ratio)} ${esc(runLabel(x.label))} <b>${spUsdText(esc(runShort(x.value)))}</b> ${mark}`);
     }
   }
   if (guards.length) {
     lines.push(RUN_RULE, "🔕 <b>Guards off</b>");
-    for (const x of guards) lines.push(`▸ ${runIcon(x.g)} <b>${esc(runLabel(x.label))}</b> <i>${esc(x.tip || runShort(x.value))}</i>`);
+    for (const x of guards) lines.push(`▸ ${runIcon(x.g)} <b>${esc(runLabel(x.label))}</b> <i>${spUsdText(esc(x.tip || runShort(x.value)))}</i>`);
   }
   const footer = ["", `<i>updated ${esc(r.updated || "-")}</i>`];
   // info groups (everything that is not a gate): "▸ label ‧‧‧ value", like the Python settings panel
@@ -487,7 +491,7 @@ function runningText(a, full = false) {
     if (!rows.length) continue;
     const w = Math.max(...rows.map(x => String(x.label).length));
     info.push(RUN_RULE, `${runIcon(g.title)} <b>${esc(String(g.title).trim())}</b>`,
-      ...rows.map(x => `▸ <b>${esc(x.label)}</b> ${"‧".repeat(w - String(x.label).length + 3)} <i>${esc(runShort(x.value))}</i>`));
+      ...rows.map(x => `▸ <b>${esc(x.label)}</b> ${"‧".repeat(w - String(x.label).length + 3)} <i>${spUsdText(esc(runShort(x.value)))}</i>`));
   }
   // Compact = status + gate meters + the active (non-idle) settings groups, like the EA's Compact panel.
   // Full (above) = every group the EA exports, in the Python bot's layout.
@@ -508,14 +512,15 @@ function tradesText(a, kind) {
   if (!arr.length) header.push("", kind === "O" ? "No open positions." : kind === "T" ? "No trades today." : "No trades yesterday.");
   else if (kind === "O") {
     const total = arr.reduce((t, r) => t + num(r.profit) + num(r.swap), 0);
-    header.push(`<i>${arr.length} open</i>`, `Floating <b>${signed(total)} ${esc(cur)}</b>`);
+    header.push(`<i>${arr.length} open</i>`, `Floating <b>${sp(`${signed(total)} ${esc(cur)}`)}</b>`);
     for (const r of arr) { const pl = num(r.profit) + num(r.swap);
-      blocks.push(`${pl >= 0 ? "▲" : "▼"} <b>${esc(r.symbol)}</b> - ${esc(String(r.type).toUpperCase())} ${num(r.volume)} lot | profit: <b>${signed(pl)} ${esc(cur)}</b>\nprice: ${pxFmt(r.openPrice)} → ${pxFmt(r.currentPrice)} | opened: ${hhmm(r.openTime)}\nSL: ${pxFmt(r.sl)} | TP: ${pxFmt(r.tp)}`); }
+      blocks.push(`${pl >= 0 ? "▲" : "▼"} <b>${esc(r.symbol)}</b> - ${esc(String(r.type).toUpperCase())} ${num(r.volume)} lot | profit: <b>${sp(`${signed(pl)} ${esc(cur)}`)}</b>\nprice: ${pxFmt(r.openPrice)} → ${pxFmt(r.currentPrice)} | opened: ${hhmm(r.openTime)}\nSL: ${pxFmt(r.sl)} | TP: ${pxFmt(r.tp)}`); }
   } else {
-    const total = arr.reduce((t, r) => t + num(r.net), 0), w = arr.filter(r => num(r.net) > 0).length, l = arr.filter(r => num(r.net) < 0).length, rate = Math.round(100 * w / arr.length);
-    header.push(`<i>${arr.length} closed · ▲ ${w} · ▼ ${l}</i>`, `Net <b>${signed(total)} ${esc(cur)}</b>`, `${bar10(w, arr.length)} <b>${rate}%</b> win rate`);
-    for (const r of arr) { const n = num(r.net);
-      blocks.push(`${n > 0 ? "▲" : n < 0 ? "▼" : "▬"} <b>${esc(r.symbol)}</b> - ${esc(String(r.type).toUpperCase())} ${num(r.volume)} lot | profit: <b>${signed(n)} ${esc(cur)}</b>\nprice: ${pxFmt(r.openPrice)} → ${pxFmt(r.closePrice)} | time: ${hhmm(r.openTime)} → ${hhmm(r.closeTime)}`); }
+    const total = arr.reduce((t, r) => t + num(r.net), 0), w = arr.filter(r => num(r.net) > 0).length, l = arr.filter(r => num(r.net) < 0).length, rate = Math.round(100 * w / arr.length), quickRows = arr.filter(r => quickSec(r) !== null), quick = quickRows.length, quickNet = quickRows.reduce((t, r) => t + Math.max(num(r.net), 0), 0);
+    header.push(`<i>${arr.length} closed · ▲ ${w} · ▼ ${l}</i>`, `Net <b>${sp(`${signed(total)} ${esc(cur)}`)}</b>`, `${bar10(w, arr.length)} <b>${rate}%</b> win rate`);
+    if (quick) header.push(`⚡ <b>${quick}</b> under 1 min |${sp(signed(quickNet))} =${QUICK_RAIL_PCT}% → <b>${sp(`${signed(quickNet * QUICK_RAIL_PCT / 100)} ${esc(cur)}`)}</b>`);
+    for (const r of arr) { const n = num(r.net), q = quickSec(r);
+      blocks.push(`${n > 0 ? "▲" : n < 0 ? "▼" : "▬"} <b>${esc(r.symbol)}</b> - ${esc(String(r.type).toUpperCase())} ${num(r.volume)} lot | profit: <b>${sp(`${signed(n)} ${esc(cur)}`)}</b>\nprice: ${pxFmt(r.openPrice)} → ${pxFmt(r.closePrice)} | time: ${hhmm(r.openTime)} → ${hhmm(r.closeTime)}${q !== null ? ` | ⚡ ${q}s` : ""}`); }
   }
   let used = header.join("\n").length + footer.join("\n").length, shown = 0; const lines = [...header];
   for (const b of blocks) { if (used + b.length + 2 > 3700) break; lines.push("", b); used += b.length + 2; shown++; }
@@ -603,16 +608,16 @@ async function renderAccount(e, chat, uid, login, msg) {
   const lines = [`<b>Account ${esc(a.login)}</b>${WIDE_PAD}`, `<i>${esc(d.broker)} · ${esc(mode)}</i>`];
   if (d.eaName || d.ea) lines.push(`🧩 Expert ${esc(d.eaName || "-")} · <code>${esc(d.ea || "-")}</code>`);
   lines.push("",
-    `💵 Balance <b>${money(d.balance)} ${esc(cur)}</b>`, `📈 Equity <b>${money(d.equity)} ${esc(cur)}</b>`,
-    `${d.today.usd >= 0 ? "🟢" : "🔴"} Today <b>${signed(d.today.usd)} ${esc(cur)}</b> (${signed(d.today.pct)}%)`, `📌 Open trades <b>${d.open}</b>`, "", `<i>updated ${esc(d.updated)}</i>`);
+    `💵 Balance <b>${sp(`${money(d.balance)} ${esc(cur)}`)}</b>`, `📈 Equity <b>${sp(`${money(d.equity)} ${esc(cur)}`)}</b>`,
+    `${d.today.usd >= 0 ? "🟢" : "🔴"} Today <b>${sp(`${signed(d.today.usd)} ${esc(cur)}`)}</b> (${signed(d.today.pct)}%)`, `📌 Open trades <b>${d.open}</b>`, "", `<i>updated ${esc(d.updated)}</i>`);
   const rows = [[ik("📌 Positions", "O:" + login), ik("📅 Today", "T:" + login), ik("🕘 Yesterday", "Y:" + login)],
     [ik("📊 Running Panel", "R:" + login), ik("🏆 Prop Panel", "P:" + login)],
     ...(isAdmin(e, uid) ? [[ik("⚙️ EA Settings", "S:" + login)]] : []), [ik("← All accounts", "HOME")]];
   return editHTML(e, chat, msg, lines.join("\n"), keyboard(rows));
 }
 async function listCopier(e, chat, msg) { const r = await e.DB.prepare("SELECT id,name,created_at FROM copier_channels ORDER BY created_at DESC").all(); const rows = r.results.map(x => [ik(`⚡ ${x.name}`, `CPV:${x.id}`)]); rows.push([ik("➕ New hub", "CPNEW")]); rows.push([ik("← Back", "ADM_PANEL")]); const text = `⚡ Copy Hub\n━━━━━━━━━━━━━━\nCopy trades from one account (Master) to others (Followers) through this bot.\n\n⚡ ${r.results.length} hub(s)\n🔒 Master/Follower links are private, don't share them.\n\nTap ➕ New hub to get your two links.`; return msg ? editMessage(e, chat, msg, text, keyboard(rows)) : sendMessage(e, chat, text, keyboard(rows)); }
-const TOPIC_SPECS = [["trade", "Trades"], ["log", "Logs"], ["result", "Results"], ["alert", "Alerts"]];
-async function journalSettings(e) { await ensureBotSettings(e); const r=await e.DB.prepare("SELECT key,value FROM bot_settings WHERE key LIKE 'journal:%'").all(); const out={chat_id:"",thread_trade:"",thread_log:"",thread_result:"",thread_alert:""}; for(const x of r.results)out[x.key.slice(8)]=x.value; return out; }
+const TOPIC_SPECS = [["trade", "Trades"], ["log", "Logs"], ["result", "Results"], ["alert", "Alerts"], ["analysis", "Analysis"]];
+async function journalSettings(e) { await ensureBotSettings(e); const r=await e.DB.prepare("SELECT key,value FROM bot_settings WHERE key LIKE 'journal:%'").all(); const out={chat_id:"",thread_trade:"",thread_log:"",thread_result:"",thread_alert:"",thread_analysis:""}; for(const x of r.results)out[x.key.slice(8)]=x.value; return out; }
 async function reportingView(e, chat, msg) { const j = await journalSettings(e); const ready = TOPIC_SPECS.every(([k]) => !!j[`thread_${k}`]); const key = await storedHash(e,"ea_key"); const lines = ["📓 Chat Journal", "━━━━━━━━━━━━━━", `👥 Group · ${j.chat_id || "not set"}`, `📌 Topics · ${ready ? "✅ ready" : "⏳ not created"}`, ...TOPIC_SPECS.map(([k, n]) => `   ${j[`thread_${k}`] ? "✅" : "⏳"} ${n}`), `🔑 EA key · ${key ? "✅ generated" : "⏳ not generated"}`, "", "ℹ️ Topics are created automatically. Just set the group."]; const rows = [[ik("✎ Set group", "ADM_SETCHAT")]]; if (j.chat_id) rows.push([ik("⟳ Recreate topics", "ADM_REPROVISION")]); if (j.chat_id && !ready) rows.push([ik("＋ Create missing topics", "ADM_TOPICS_FILL")]); rows.push([ik(key ? "🔄 Rotate EA key" : "🔑 Generate EA key", "EAKEY")]); rows.push([ik("← Back", "ADM_PANEL")]); return msg ? editMessage(e, chat, msg, lines.join("\n"), keyboard(rows)) : sendMessage(e, chat, lines.join("\n"), keyboard(rows)); }
 async function setGroupPrompt(e,chat,uid,msg){await putBotSetting(e,`pending:${uid}`,"set_chat");const j=await journalSettings(e);return editMessage(e,chat,msg,`▣ Reporting Group\n${j.chat_id?`Current: ${j.chat_id}\n`:""}Send the numeric Telegram group ID (e.g. -1001234567890). The bot will create Trades, Logs, Results and Alerts topics. Make the bot an admin with Manage Topics permission.`,keyboard([[ik("Cancel","CJ_CANCEL")]]));}
 async function provisionGroup(e, chat, uid, msg, groupId, force, fromText = false) {
@@ -717,7 +722,7 @@ async function notifyEvent(e, form, event, text, photo) {
     const j = await journalSettings(e);
     let targets = [];
     if (j.chat_id) {
-        const thread = String(j[`thread_${event === "BIAS" ? "log" : event.toLowerCase()}`] || (event === "ALERT" ? j.thread_log : "") || "");
+        const thread = String(j[`thread_${event === "BIAS" ? "log" : event.toLowerCase()}`] || (event === "ALERT" || event === "ANALYSIS" ? j.thread_log : "") || "");
         targets = [{ chat: String(j.chat_id), thread: thread || undefined }];
     }
     else {
@@ -803,96 +808,327 @@ async function showChannel(e, chat, msg, id, base) {
     `⚡ <b>${esc(c.name)}</b>\n━━━━━━━━━━━━━━\n\n📤 <b>Master link</b>  <i>(account you copy FROM)</i>\n<code>${base}/tx/${c.tx_token}</code>\n\n📥 <b>Follower link</b>  <i>(accounts that copy)</i>\n<code>${base}/rx/${c.rx_token}</code>\n\n━━━━━━━━━━━━━━\n⚙️ <b>MT5 setup</b>  <i>(HeySolo ATM → Copier tab)</i>\n• Server Copier = <b>ON</b>\n• Account Mode = <b>Transmitter</b> (Master) or <b>Receiver</b> (Follower)\n• Server URL = the matching link above\n\n⚠️ Don't swap the links, and keep them private.\nAllow this site in Tools → Options → Expert Advisors → Allow WebRequest.`,
     keyboard(tail));
 }
-async function settingsHome(e, chat, msg, a) {
-  const r = await e.DB.prepare("SELECT state_json FROM ea_states WHERE login=? ORDER BY updated_at DESC").bind(a.login).all();
-  const states = r.results.map(x => parseJson(x.state_json)).filter((x) => Array.isArray(x.fields) && x.fields.length > 0);
-  if (!states.length) return editMessage(e, chat, msg, "EA has not reported editable settings yet. Check that the main EA has Send Via = SEND PY BOT / BRIDGE EA, HeySolo_Bridge is running with the right WorkerURL/WorkerKey, and wait for the heartbeat.", keyboard([[ik("← Back", `A:${a.login}`)]]));
-  if (states.length === 1) return showSections(e, chat, msg, states[0].chart_key);
-  const rows = states.map((c) => [ik(`${c.symbol} · ${c.fields?.length || 0} settings`, `CH:${c.chart_key}`)]);
-  rows.push([ik("← Back", `A:${a.login}`)]);
-  return editMessage(e, chat, msg, `⚙️ EA Settings · ${a.login}\nPick a chart:`, keyboard(rows));
+const EAS_PAGE = 14, EAS_MAX_TEXT = 200, EAS_RULE = "─".repeat(27);
+const EAS_DIGITS = { "۰": "0", "۱": "1", "۲": "2", "۳": "3", "۴": "4", "۵": "5", "۶": "6", "۷": "7", "۸": "8", "۹": "9", "٠": "0", "١": "1", "٢": "2", "٣": "3", "٤": "4", "٥": "5", "٦": "6", "٧": "7", "٨": "8", "٩": "9", "٫": "." };
+const easDigits = (x) => String(x ?? "").replace(/[۰-۹٠-٩٫]/g, (c) => EAS_DIGITS[c]);
+const easTruth = (v) => ["1", "true", "on", "yes", "y"].includes(String(v ?? "").trim().toLowerCase());
+const easNum = (x) => { const n = Number(easDigits(x)); return Number.isFinite(n) ? n : 0; };
+const easFmt = (n) => { const s = Number(n).toFixed(4).replace(/0+$/, "").replace(/\.$/, ""); return s === "-0" || s === "" ? "0" : s; };
+const easFnum = (x) => { const n = Number(easDigits(x)); return x !== "" && x !== undefined && x !== null && Number.isFinite(n) ? easFmt(n) : "?"; };
+const easShort = (s, n) => { s = String(s ?? "").trim(); return s.length <= n ? s : s.slice(0, n - 1) + "…"; };
+const easOn = (raw) => { if (raw === undefined || raw === null) return false; const n = Number(easDigits(raw)); return String(raw).trim() !== "" && Number.isFinite(n) ? n > 0 : easTruth(raw); };
+const easField = (s, name) => (s.fields || []).find((f) => f.name === name);
+const easSecFields = (s, sec) => (s.fields || []).filter((f) => f.sec === sec);
+const easSecInfo = (s, sec) => (s.sections || []).find((x) => x.id === sec) || {};
+const easSecTitle = (s, sec) => { const i = easSecInfo(s, sec); return `${i.icon || "⚙️"} ${i.title || sec}`.trim(); };
+const easReadOnly = (f) => f.sec === 9 || f.sec === 10 || f.sec >= 14;
+const easAgo = (age) => age < 10 ? "just now" : age < 60 ? `${Math.floor(age)}s ago` : age < 3600 ? `${Math.floor(age / 60)}m ago` : `${Math.floor(age / 3600)}h ago`;
+const easCap = (t, n = 3500) => t.length <= n ? t : t.slice(0, n - 1).replace(/\n[^\n]*$/, "") + "\n…";
+function easShow(s, f, raw) {
+  if (f.kind === "b") return easTruth(raw) ? "ON" : "OFF";
+  if (f.kind === "e") return (s.enums?.[f.enumKey] || []).find((x) => String(x.index) === String(raw))?.label || String(raw ?? "");
+  return String(raw ?? "") !== "" ? String(raw) : "(empty)";
 }
-async function showSections(e, chat, msg, key) {
+function easParse(f, text) {
+  let t = easDigits(String(text ?? "").trim());
+  if (f.kind === "i") {
+    t = t.replace(/[,\s]/g, "");
+    if (!/^-?\d+$/.test(t)) return { error: "✖ That's not a whole number." };
+    const n = parseInt(t, 10);
+    if (n < 0 && !f.negative) return { error: "✖ This setting can't be negative." };
+    return { value: String(n) };
+  }
+  if (f.kind === "d") {
+    t = t.replace(/,/g, ".").replace(/\s/g, "");
+    const x = Number(t);
+    if (t === "" || !Number.isFinite(x)) return { error: "✖ That's not a number." };
+    if (x < 0 && !f.negative) return { error: "✖ This setting can't be negative." };
+    return { value: easFmt(x) };
+  }
+  if (f.kind === "t") {
+    const m = t.match(/^(\d{1,2})\s*:\s*(\d{1,2})$/);
+    if (!m || Number(m[1]) > 23 || Number(m[2]) > 59) return { error: "✖ Use HH:MM (00:00 - 23:59)." };
+    return { value: `${Number(m[1])}:${m[2].padStart(2, "0")}` };
+  }
+  if (f.kind === "b") {
+    const l = t.toLowerCase();
+    if (["1", "on", "true", "yes", "روشن"].includes(l)) return { value: "1" };
+    if (["0", "off", "false", "no", "خاموش"].includes(l)) return { value: "0" };
+    return { error: "✖ Send on or off." };
+  }
+  t = t.replace(/\s*[\r\n]+\s*/g, " ").trim();
+  if (t === "-") t = "";
+  if (t.length > EAS_MAX_TEXT) return { error: "✖ Too long (max 200 characters)." };
+  return { value: t };
+}
+function easStep(f, cur, delta) {
+  let x = easNum(cur) + delta;
+  if (x < 0 && !f.negative) x = 0;
+  return f.kind === "i" ? String(Math.round(x)) : easFmt(Math.round(x * 10000) / 10000);
+}
+function easFlip(s, f, cur) {
+  if (f.kind === "b") return easTruth(cur) ? "0" : "1";
+  const opts = (s.enums?.[f.enumKey] || []).filter((o) => o.label);
+  if (!opts.length) return String(cur);
+  const i = opts.findIndex((o) => String(o.index) === String(cur));
+  return String(opts[(i + 1) % opts.length].index);
+}
+const easTwoWay = (s, f) => f.kind === "e" && (s.enums?.[f.enumKey] || []).filter((o) => o.label).length >= 2;
+const easDraftKey = (uid, key) => `eadraft:${uid}:${key}`;
+async function easDraftGet(e, uid, key, s) {
+  const d = parseJson(await getBotSetting(e, easDraftKey(uid, key))) || {}, out = {};
+  for (const [n, v] of Object.entries(d)) { const f = easField(s, n); if (f && !easReadOnly(f) && String(v) !== String(f.value)) out[n] = String(v); }
+  return out;
+}
+async function easDraftSave(e, uid, key, d) {
+  if (Object.keys(d).length) await putBotSetting(e, easDraftKey(uid, key), JSON.stringify(d));
+  else await deleteBotSetting(e, easDraftKey(uid, key));
+}
+async function easDraftSet(e, uid, key, s, f, raw) {
+  const d = await easDraftGet(e, uid, key, s);
+  if (String(raw) === String(f.value)) delete d[f.name]; else d[f.name] = String(raw);
+  await easDraftSave(e, uid, key, d);
+  return d;
+}
+async function easLoad(e, key) {
   const c = await e.DB.prepare("SELECT login,symbol,state_json,updated_at FROM ea_states WHERE chart_key=?").bind(key).first();
-  if (!c) return editMessage(e, chat, msg, "Settings state expired. Refresh from account.", keyboard([[ik("← Back", "HOME")]]));
-  const s = parseJson(c.state_json);
-  const n = await e.DB.prepare("SELECT COUNT(*) AS n FROM ea_states WHERE login=? AND state_json!='{}'").bind(c.login).first();
-  const back = Number(n?.n || 0) > 1 ? `S:${c.login}` : `A:${c.login}`;
-  const btns = (s.sections || []).map((x) => ik(`${x.icon || "⚙️"} ${x.title}`, `SEC:${key}:${x.id}`));
-  const rows = []; for (let i = 0; i < btns.length; i += 2) rows.push(btns.slice(i, i + 2));
-  rows.push([ik("← Back", back), ik("🔄 Refresh", `CH:${key}`)]);
-  const age = ageSec(c.updated_at), ago = age < 10 ? "just now" : age < 60 ? `${age}s ago` : age < 3600 ? `${Math.floor(age / 60)}m ago` : `${Math.floor(age / 3600)}h ago`;
-  const text = `⚙️ <b>EA Settings</b>\n<code>${esc(c.login)}</code> · <b>${esc(c.symbol)}</b>\n${age <= ONLINE_SEC ? "🟢 EA online" : "🔴 EA offline"} · ${ago}\n──────────────────\n\nPick a section:`;
-  return editHTML(e, chat, msg, text, keyboard(rows));
+  return c ? { c, s: parseJson(c.state_json) || {} } : null;
 }
-const FIELDS_PER_PAGE = 12;
-const secFields = (s, sec) => (s.fields || []).filter((f) => f.sec === sec);
-const secInfo = (s, sec) => (s.sections || []).find((x) => x.id === sec) || {};
-const readOnly = (f) => f.sec === 9 || f.sec === 10 || f.sec >= 14;
-const fmtNum = (n) => String(Number(Number(n).toFixed(4)));
-function fieldShown(s, f) {
-  if (f.kind === "b") return f.value === "1" ? "ON" : "OFF";
-  if (f.kind === "e") return (s.enums?.[f.enumKey] || []).find((x) => String(x.index) === f.value)?.label ?? f.value;
-  return f.value;
+async function easWaiting(e, login, symbol) {
+  const r = await e.DB.prepare("SELECT COUNT(*) AS n FROM ea_commands WHERE login=? AND symbol=? AND status IN ('pending','delivered')").bind(login, symbol).first();
+  return Number(r?.n || 0);
 }
-async function showFields(e, chat, msg, key, sec, page = 0) {
-  const c = await e.DB.prepare("SELECT symbol,state_json FROM ea_states WHERE chart_key=?").bind(key).first();
-  if (!c) return editMessage(e, chat, msg, "Settings state expired.");
-  const s = parseJson(c.state_json), all = secFields(s, sec), info = secInfo(s, sec);
-  const pages = Math.max(1, Math.ceil(all.length / FIELDS_PER_PAGE)), p = Math.min(Math.max(0, page), pages - 1);
-  const lines = [`${info.icon || "⚙️"} <b>${esc(info.title || sec)}</b> · <code>${esc(c.symbol)}</code>`, "──────────────────"], rows = [];
-  for (const f of all.slice(p * FIELDS_PER_PAGE, (p + 1) * FIELDS_PER_PAGE)) {
-    lines.push(`▸ ${esc(f.label)}: <b>${esc(fieldShown(s, f))}</b>`);
-    if (readOnly(f)) continue;
-    const open = ik(f.label.slice(0, 60), `FLD:${key}:${f.index}`);
-    if (f.kind === "b") rows.push([open, ik(f.value === "1" ? "On" : "Off", `SETL:${key}:${f.index}:${f.value === "1" ? 0 : 1}:${p}`)]);
-    else if (f.kind === "e") {
-      const o = s.enums?.[f.enumKey] || [], next = o[(o.findIndex((x) => String(x.index) === f.value) + 1) % (o.length || 1)];
-      rows.push(next ? [open, ik(String(fieldShown(s, f)).slice(0, 30), `SETL:${key}:${f.index}:${next.index}:${p}`)] : [open]);
+const EAS_MASTER = { 1: ["Limitations"], 2: ["TLimitation"], 3: ["EnableBreakeven"], 4: ["EnablePartialExit"], 5: ["Trailing"], 6: ["EnableCopying"], 7: ["EnableNewsCheck"], 8: ["AllowNY", "AllowLN"], 11: ["ReverseOnSL"], 12: ["FactScalp"], 13: ["PropAccountMode"] };
+const EAS_LIMIT_PARTS = [["MaxDailyLossValue", "Day loss", null], ["MaxWeeklyLossValue", "Week loss", null], ["MaxDailyProfitValue", "Day profit", null]];
+const EAS_TRADE_PARTS = [["MaxDailySLCount", "SL/day", ""], ["Consecutivelosing", "Streak", ""], ["MaxOpenTrades", "Open", ""], ["MaxOpenTradesPerSymbol", "Open/sym", ""], ["MaxDailyTrades", "Day", ""], ["MaxTradesPerSymbol", "Day/sym", ""], ["CooldownMinutes", "Cooldown", "m"]];
+const EAS_COPY_KEYS = [[["proportion", "factor", "multipl"], "ProportionalFactor", "x", ""], [["percent", "risk", "%"], "RiskPercent", "", "%"], [["fixed"], "FixedLotSize", "", " lot"]];
+const EAS_COPY_NAMES = ["EnableCopying", "ServerCopying", "AccountMode", "UseLastPositionLot", "LotSizeType", "FixedLotSize", "RiskPercent", "ProportionalFactor"];
+const EAS_FEATURES = [["EnableBreakeven", "Break Even"], ["EnablePartialExit", "Partial"], ["Trailing", "Trailing"], ["EnableCopying", "Copier"], ["EnableNewsCheck", "News"], ["ReverseOnSL", "Reverse"], ["FactScalp", "Scalp"], ["PropAccountMode", "Prop"], ["AllowNY", "NY"], ["AllowLN", "London"]];
+function easBoard(s, edited) {
+  const F = (n) => easField(s, n), has = (n) => !!F(n), raw = (n) => F(n)?.value, on = (n) => easOn(raw(n)), num = (n) => easNum(raw(n));
+  const val = (t) => `<b>${esc(t)}</b>`, mark = (names) => [...names].some((n) => edited.has(n)) ? " ✎" : "", head = (t) => `▸ ${t}: `;
+  const enumText = (n) => { const f = F(n); return f ? easShow(s, f, f.value) : ""; };
+  const parts = (table, pre = "", dsuf = "") => table.filter(([n]) => num(n) > 0).map(([n, label, suf]) => `${label} ${val(pre + easFnum(raw(n)) + (suf !== null ? suf : dsuf))}`);
+  const copierOn = () => on("EnableCopying") || on("ServerCopying");
+  const copierReceiver = () => {
+    const f = F("AccountMode"); if (!f || !copierOn()) return false;
+    const label = enumText("AccountMode").toLowerCase();
+    if (label.includes("receiv")) return true; if (label.includes("transmit")) return false;
+    return easOn(f.value);
+  };
+  const copyEntry = () => {
+    const out = [], label = enumText("LotSizeType"), key = label.toLowerCase();
+    if (label) out.push(esc(label));
+    let target = EAS_COPY_KEYS.find(([words, name]) => has(name) && words.some((w) => key.includes(w)));
+    if (target) out.push(val(target[2] + easFnum(raw(target[1])) + target[3]));
+    else for (const [, name, pre, suf] of EAS_COPY_KEYS) if (num(name) > 0) out.push(`${esc(easShort(F(name).label, 22))} ${val(pre + easFnum(raw(name)) + suf)}`);
+    if (on("UseLastPositionLot")) out.push("Last lot");
+    return out.length ? head("Copy entry") + out.join(" · ") + mark(EAS_COPY_NAMES) : null;
+  };
+  const risk = () => {
+    if (copierReceiver()) { const l = copyEntry(); if (l) return l; }
+    if (!(has("riskType") || has("RiskAmount"))) return null;
+    const kind = Math.trunc(num("riskType")), out = [];
+    if (kind === 0) out.push(val("$" + easFnum(raw("RiskAmount"))));
+    else if (kind === 1) out.push(`${val(easFnum(raw("PercentRisk")) + "%")} ${num("riskBase") >= 1 ? "equity" : "bal"}`);
+    else out.push(`${val(easFnum(raw("FiedLot")))} lot`);
+    if (on("useRiskToRewardForTP")) out.push(`RR ${val("1:" + easFnum(raw("riskToRewardRatio")))}`);
+    if (num("MaxFloatingRisk") > 0) out.push(`Float ${val(easFnum(raw("MaxFloatingRisk")))}`);
+    return head("Risk") + out.join(" · ") + mark(["riskType", "riskBase", "RiskAmount", "PercentRisk", "FiedLot", "useRiskToRewardForTP", "riskToRewardRatio", "MaxFloatingRisk"]);
+  };
+  const limits = () => {
+    if (!has("Limitations")) return null;
+    const names = ["Limitations", "LimitationType", "AutoCloseOnLimit", ...EAS_LIMIT_PARTS.map((p) => p[0])];
+    if (!on("Limitations")) return `${head("Limits")}○ <b>OFF</b>${mark(names)}`;
+    const dollar = num("LimitationType") < 1, out = parts(EAS_LIMIT_PARTS, dollar ? "$" : "", dollar ? "" : "%");
+    if (on("AutoCloseOnLimit")) out.push("Auto-close");
+    return head("Limits") + (out.length ? out.join(" · ") : "—") + mark(names);
+  };
+  const trades = () => {
+    if (!has("TLimitation")) return null;
+    const names = ["TLimitation", "DisableHedge", ...EAS_TRADE_PARTS.map((p) => p[0])];
+    if (!on("TLimitation")) return `${head("Trades")}○ <b>OFF</b>${mark(names)}`;
+    const out = parts(EAS_TRADE_PARTS);
+    if (on("DisableHedge")) out.push("No hedge");
+    return head("Trades") + (out.length ? out.join(" · ") : "—") + mark(names);
+  };
+  const extra = (name) => {
+    if (name === "EnableBreakeven" && num("BreakevenTarget") > 0) return " " + val("@" + easFnum(raw("BreakevenTarget")));
+    if (name === "EnableCopying") { const l = enumText("AccountMode"), low = l.toLowerCase(), t = low.includes("receiv") ? "Receiver" : low.includes("transmit") ? "Transmitter" : l; return t ? " " + val(t) : ""; }
+    if (name === "EnableNewsCheck" && num("WindowTimeNews") > 0) return " " + val(easFnum(raw("WindowTimeNews")) + "m");
+    if (name === "EnablePartialExit") { const lv = [1, 2, 3].filter((i) => num(`PartialExitLevel${i}`) > 0 && num(`PartialExitPercent${i}`) > 0).map((i) => `${easFnum(raw(`PartialExitLevel${i}`))}→${easFnum(raw(`PartialExitPercent${i}`))}%`); return lv.length ? " " + val("@" + lv.join(" / ")) : ""; }
+    if (name === "Trailing") { const lv = [1, 2, 3].filter((i) => num(`TrailingLevel${i}`) > 0 && num(`TrailingPut${i}`) > 0).map((i) => `${easFnum(raw(`TrailingLevel${i}`))}→${easFnum(raw(`TrailingPut${i}`))}`); return lv.length ? " " + val("@" + lv.join(" / ")) : ""; }
+    return "";
+  };
+  const features = () => {
+    const onI = [], offI = [];
+    for (const [name, label] of EAS_FEATURES) {
+      if (!has(name)) continue;
+      const l = label + (edited.has(name) ? "✎" : "");
+      if (on(name) || (name === "EnableCopying" && on("ServerCopying"))) onI.push(l + extra(name)); else offI.push(l);
     }
-    else rows.push([ik(`${f.label}: ${f.value}`.slice(0, 60), `FLD:${key}:${f.index}`)]);
+    const out = [];
+    if (onI.length) out.push(`● <b>ON</b>: ${onI.join(" · ")}`);
+    if (offI.length) out.push(`○ <b>OFF</b>: ${offI.join(" · ")}`);
+    return out;
+  };
+  const top = [risk(), limits(), trades()].filter(Boolean), feats = features(), out = [...top];
+  if (top.length && feats.length) out.push("");
+  return [...out, ...feats];
+}
+const easSecDot = (s, sec) => { const fs = (EAS_MASTER[sec] || []).map((n) => easField(s, n)).filter(Boolean); return fs.length ? (fs.some((f) => easOn(f.value)) ? " ●" : " ○") : ""; };
+const easHead = (c, s) => { const age = ageSec(c.updated_at), ago = easAgo(age); return `⚙️ <b>EA Settings</b>\n<code>${esc(c.login)}</code> · <b>${esc(c.symbol)}</b>\n${age <= ONLINE_SEC ? `🟢 EA online · ${ago}` : `⚪ EA offline · last seen ${ago}`}`; };
+async function settingsHome(e, chat, msg, a, uid) {
+  const r = await e.DB.prepare("SELECT chart_key,symbol,updated_at,state_json FROM ea_states WHERE login=? ORDER BY updated_at DESC").bind(a.login).all();
+  const states = r.results.map((x) => ({ ...x, s: parseJson(x.state_json) || {} })).filter((x) => Array.isArray(x.s.fields) && x.s.fields.length > 0);
+  if (!states.length) return editMessage(e, chat, msg, "EA has not reported editable settings yet. Check that the main EA has Send Via = SEND PY BOT / BRIDGE EA, HeySolo_Bridge is running with the right WorkerURL/WorkerKey, and wait for the heartbeat.", keyboard([[ik("← Back", `A:${a.login}`)]]));
+  if (states.length === 1) return showSections(e, chat, msg, states[0].chart_key, uid);
+  const rows = [];
+  for (const c of states) {
+    const n = Object.keys(await easDraftGet(e, uid, c.chart_key, c.s)).length;
+    rows.push([ik(`${ageSec(c.updated_at) <= ONLINE_SEC ? "🟢" : "⚪"} ${a.login} · ${c.symbol}${n ? ` ✎${n}` : ""}`, `CH:${c.chart_key}`)]);
   }
-  if (pages > 1) {
-    lines.push("", `<i>${p + 1}/${pages}</i>`);
-    const nav = []; if (p > 0) nav.push(ik("◀️", `SEC:${key}:${sec}:${p - 1}`)); if (p < pages - 1) nav.push(ik("▶️", `SEC:${key}:${sec}:${p + 1}`)); rows.push(nav);
+  rows.push([ik("🔄 Refresh", `S:${a.login}`), ik("← Back", `A:${a.login}`)]);
+  return editHTML(e, chat, msg, "⚙️ <b>EA Settings</b>\nPick a chart. 🟢 = EA online, ⚪ = offline.", keyboard(rows));
+}
+async function showSections(e, chat, msg, key, uid) {
+  const L = await easLoad(e, key);
+  if (!L) return editMessage(e, chat, msg, "Settings state expired. Refresh from account.", keyboard([[ik("← Back", "HOME")]]));
+  const { c, s } = L, d = await easDraftGet(e, uid, key, s);
+  const n = await e.DB.prepare("SELECT COUNT(*) AS n FROM ea_states WHERE login=? AND state_json!='{}'").bind(c.login).first();
+  const back = Number(n?.n || 0) > 1 ? `S:${c.login}` : `A:${c.login}`, nd = Object.keys(d).length, waiting = await easWaiting(e, c.login, c.symbol);
+  const lines = [easHead(c, s), EAS_RULE, nd ? `✎ Draft: <b>${nd}</b> change(s), not applied yet` : "✎ No changes yet"];
+  if (waiting) lines.push(`⏳ ${waiting} request(s) waiting for the EA`);
+  const board = easBoard(s, new Set(Object.keys(d)));
+  if (board.length) lines.push("", ...board);
+  lines.push("", "Pick a section:");
+  const btns = [];
+  for (const x of s.sections || []) {
+    const fs = easSecFields(s, x.id); if (!fs.length) continue;
+    const k = fs.filter((f) => f.name in d).length;
+    btns.push(ik(`${x.icon || "⚙️"} ${x.title}${easSecDot(s, x.id)}${k ? ` ✎${k}` : ""}`, `SEC:${key}:${x.id}:0`));
   }
-  rows.push([ik("← Sections", `CH:${key}`)]);
+  const rows = []; for (let i = 0; i < btns.length; i += 2) rows.push(btns.slice(i, i + 2));
+  if (nd) rows.push([ik(`📝 Review & apply (${nd})`, `DRV:${key}`)]);
+  rows.push([ik("← Back", back), ik("🔄 Refresh", `CH:${key}`)]);
   return editHTML(e, chat, msg, lines.join("\n"), keyboard(rows));
 }
-async function showField(e, chat, msg, key, idx, note = "") {
-  const c = await e.DB.prepare("SELECT login,symbol,state_json FROM ea_states WHERE chart_key=?").bind(key).first();
-  if (!c) return editMessage(e, chat, msg, "Settings state expired.");
-  const s = parseJson(c.state_json), f = (s.fields || []).find((x) => x.index === idx);
+async function showFields(e, chat, msg, key, sec, page, uid) {
+  const L = await easLoad(e, key);
+  if (!L) return editMessage(e, chat, msg, "Settings state expired.");
+  const { c, s } = L, d = await easDraftGet(e, uid, key, s), all = easSecFields(s, sec);
+  const pages = Math.max(1, Math.ceil(all.length / EAS_PAGE)), p = Math.min(Math.max(0, page || 0), pages - 1), chunk = all.slice(p * EAS_PAGE, (p + 1) * EAS_PAGE);
+  const lines = [`<b>${esc(easSecTitle(s, sec))}</b>`, `<code>${esc(c.login)}</code> · ${esc(c.symbol)}`, EAS_RULE], rows = [];
+  for (const f of chunk) {
+    const cur = easShow(s, f, f.value);
+    if (f.name in d) lines.push(`✎ ${esc(f.label)}: <s>${esc(easShort(cur, 40))}</s> → <b>${esc(easShort(easShow(s, f, d[f.name]), 40))}</b>`);
+    else lines.push(`▸ ${esc(f.label)}: <b>${esc(easShort(cur, 40))}</b>`);
+  }
+  if (pages > 1) lines.push("", `${p + 1}/${pages}`);
+  for (const f of chunk) {
+    if (easReadOnly(f)) continue;
+    const cur = f.name in d ? d[f.name] : f.value, mark = f.name in d ? "✎ " : "";
+    if (f.kind === "b" || easTwoWay(s, f)) {
+      const cb = `SETL:${key}:${f.index}:${easFlip(s, f, cur)}:${p}`;
+      rows.push([ik(easShort(`${mark}${f.label}`, 24), cb), ik(f.kind === "b" ? (easTruth(cur) ? "On" : "Off") : easShort(easShow(s, f, cur), 22), cb)]);
+    } else rows.push([ik(`${mark}${easShort(f.label, 30)}: ${easShort(easShow(s, f, cur), 16)}`, `FLD:${key}:${f.index}`)]);
+  }
+  if (pages > 1) { const nav = []; if (p > 0) nav.push(ik("◀", `SEC:${key}:${sec}:${p - 1}`)); if (p < pages - 1) nav.push(ik("▶", `SEC:${key}:${sec}:${p + 1}`)); rows.push(nav); }
+  const bottom = [ik("← Sections", `CH:${key}`)], nd = Object.keys(d).length;
+  if (nd) bottom.push(ik(`📝 Review & apply (${nd})`, `DRV:${key}`));
+  rows.push(bottom);
+  return editHTML(e, chat, msg, lines.join("\n"), keyboard(rows));
+}
+async function showField(e, chat, msg, key, idx, uid, note = "") {
+  const L = await easLoad(e, key);
+  if (!L) return editMessage(e, chat, msg, "Settings state expired.");
+  const { c, s } = L, f = (s.fields || []).find((x) => x.index === idx);
   if (!f) return editMessage(e, chat, msg, "Setting no longer available.");
-  const info = secInfo(s, f.sec), rows = [];
-  if (!readOnly(f)) {
-    if (f.kind === "b") rows.push([ik(`${f.value === "1" ? "✅ " : ""}On`, `SET:${key}:${idx}:1`), ik(`${f.value !== "1" ? "✅ " : ""}Off`, `SET:${key}:${idx}:0`)]);
-    else if (f.kind === "e") {
-      const btns = (s.enums?.[f.enumKey] || []).slice(0, 16).map((x) => ik(`${x.label}${String(x.index) === f.value ? " ✅" : ""}`.slice(0, 40), `SET:${key}:${idx}:${x.index}`));
-      for (let i = 0; i < btns.length; i += 2) rows.push(btns.slice(i, i + 2));
-    }
+  const d = await easDraftGet(e, uid, key, s), cur = f.name in d ? d[f.name] : f.value, rows = [];
+  const lines = [`<b>${esc(f.label)}</b>`, `${esc(easSecTitle(s, f.sec))} · <code>${esc(c.symbol)}</code>`, EAS_RULE, `▸ In EA now: <b>${esc(easShow(s, f, f.value))}</b>`];
+  if (f.name in d) lines.push(`✎ Your change: <b>${esc(easShow(s, f, d[f.name]))}</b>`);
+  if (f.tip) lines.push("", `<i>${esc(f.tip)}</i>`);
+  if (easReadOnly(f)) lines.push("", "🔒 Read-only");
+  if (note) lines.push("", note);
+  if (!easReadOnly(f)) {
+    if (f.kind === "b") rows.push([ik(easTruth(cur) ? "⬜ Turn OFF" : "✅ Turn ON", `SET:${key}:${idx}:${easTruth(cur) ? 0 : 1}`)]);
+    else if (f.kind === "e") for (const o of s.enums?.[f.enumKey] || []) { if (o.label) rows.push([ik(easShort(`${String(o.index) === String(cur) ? "✔ " : ""}${o.label}`, 40), `SET:${key}:${idx}:${o.index}`)]); }
     else {
       if (f.kind === "i" || f.kind === "d") {
-        const small = f.kind === "d" ? 0.1 : Number(f.step) || 1, big = f.kind === "d" ? 1 : small * 10;
-        rows.push([ik(`−${fmtNum(big)}`, `STEP:${key}:${idx}:${-big}`), ik(`−${fmtNum(small)}`, `STEP:${key}:${idx}:${-small}`), ik(`+${fmtNum(small)}`, `STEP:${key}:${idx}:${small}`), ik(`+${fmtNum(big)}`, `STEP:${key}:${idx}:${big}`)]);
+        const small = f.kind === "d" ? 0.1 : Number(f.step) || 1, big = f.kind === "d" ? 1 : small * 10, fm = (n) => String(Number(Number(n).toFixed(4)));
+        rows.push([ik(`−${fm(big)}`, `STEP:${key}:${idx}:${-big}`), ik(`−${fm(small)}`, `STEP:${key}:${idx}:${-small}`), ik(`+${fm(small)}`, `STEP:${key}:${idx}:${small}`), ik(`+${fm(big)}`, `STEP:${key}:${idx}:${big}`)]);
       }
       rows.push([ik("⌨️ Type a value", `INFO:${key}:${idx}`)]);
     }
+    if (f.name in d) rows.push([ik("↩ Undo this change", `DRU:${key}:${idx}`)]);
   }
-  rows.push([ik("← Back", `SEC:${key}:${f.sec}:${Math.floor(secFields(s, f.sec).findIndex((x) => x.index === f.index) / FIELDS_PER_PAGE)}`)]);
-  const text = `<b>${esc(f.label)}</b>\n${info.icon || "⚙️"} ${esc(info.title || "")} · <code>${esc(c.symbol)}</code>\n──────────────────\n▸ In EA now: <b>${esc(fieldShown(s, f))}</b>` + (f.tip ? `\n\n<i>${esc(f.tip)}</i>` : "") + (readOnly(f) ? "\n\n🔒 Read-only" : "") + (note ? `\n\n${note}` : "");
-  return editHTML(e, chat, msg, text, keyboard(rows));
+  const bottom = [ik("← Back", `SEC:${key}:${f.sec}:${Math.floor(easSecFields(s, f.sec).findIndex((x) => x.index === f.index) / EAS_PAGE)}`)], nd = Object.keys(d).length;
+  if (nd) bottom.push(ik(`📝 Review & apply (${nd})`, `DRV:${key}`));
+  rows.push(bottom);
+  return editHTML(e, chat, msg, lines.join("\n"), keyboard(rows));
 }
-async function enqueueSetting(e, key, idx, value, uid, chat, msg, sourceMessage) { const c = await e.DB.prepare("SELECT login,symbol,state_json FROM ea_states WHERE chart_key=?").bind(key).first(); if (!c || !isAdmin(e, uid))
-    return editMessage(e, chat, msg, "Admin access required."); const s = parseJson(c.state_json), f = (s.fields || []).find((x) => x.index === idx); if (!f || readOnly(f) || f.kind === "b" && !["0", "1"].includes(value) || f.kind === "e" && !(s.enums?.[f.enumKey] || []).some((z) => String(z.index) === value))
-    return editMessage(e, chat, msg, "That setting/value is not allowed."); if ((f.kind === "i" || f.kind === "d") && !/^-?\d+(?:\.\d+)?$/.test(value))
-    return sourceMessage ? sendMessage(e, chat, "Invalid number.") : editMessage(e, chat, msg, "Invalid number."); if (f.kind === "s" && (value.length > 250 || /[\r\n]/.test(value)))
-    return sourceMessage ? sendMessage(e, chat, "Text is too long or contains a line break.") : editMessage(e, chat, msg, "Text is too long or contains a line break."); const id = crypto.randomUUID().replace(/-/g, "").slice(0, 20), body = `id=${id}\n${f.name}=${value}\n`; await e.DB.prepare("INSERT INTO ea_commands(id,login,symbol,body,status,created_at) VALUES(?,?,?,?,'pending',?)").bind(id, c.login, c.symbol, body, now()).run();
-    f.value = value; await e.DB.prepare("UPDATE ea_states SET state_json=? WHERE chart_key=?").bind(JSON.stringify(s), key).run();
-    return sourceMessage ? sendMessage(e, chat, `✅ ${f.label} = ${value} sent to EA.`, keyboard([[ik(`← ${f.label}`.slice(0, 60), `FLD:${key}:${idx}`)]])) : { field: f }; }
-async function beginTextInput(e, chat, uid, key, idx, msg) { if (!isAdmin(e, uid))
-    return editMessage(e, chat, msg, "Admin access required."); const c = await e.DB.prepare("SELECT state_json FROM ea_states WHERE chart_key=?").bind(key).first(), f = (parseJson(c?.state_json).fields || []).find((x) => x.index === idx); if (!f)
-    return editMessage(e, chat, msg, "Setting no longer available."); await e.DB.prepare("INSERT INTO user_input_sessions(telegram_id,chat_id,chart_key,field_index,created_at) VALUES(?,?,?,?,?) ON CONFLICT(telegram_id) DO UPDATE SET chat_id=excluded.chat_id,chart_key=excluded.chart_key,field_index=excluded.field_index,created_at=excluded.created_at").bind(uid, chat, key, idx, now()).run(); return editHTML(e, chat, msg, `⌨️ <b>${esc(f.label)}</b>\nIn EA now: <b>${esc(f.value)}</b>\n\nSend the new ${f.kind === "i" || f.kind === "d" ? "number" : "text (max 250 characters)"} as a message in this chat.`, keyboard([[ik("Cancel", `CANCEL_INPUT:${key}:${idx}`)]])); }
+async function easSetValue(e, key, idx, raw, uid) {
+  const L = await easLoad(e, key);
+  if (!L) return { error: "Settings state expired." };
+  const f = (L.s.fields || []).find((x) => x.index === idx);
+  if (!f || easReadOnly(f)) return { error: "That setting is not allowed." };
+  if (f.kind === "b" && !["0", "1"].includes(raw)) return { error: "That value is not allowed." };
+  if (f.kind === "e" && !(L.s.enums?.[f.enumKey] || []).some((z) => String(z.index) === String(raw))) return { error: "That value is not allowed." };
+  await easDraftSet(e, uid, key, L.s, f, raw);
+  return { field: f };
+}
+async function reviewView(e, chat, msg, key, uid) {
+  const L = await easLoad(e, key);
+  if (!L) return editMessage(e, chat, msg, "Settings state expired.");
+  const { c, s } = L, d = await easDraftGet(e, uid, key, s), nd = Object.keys(d).length;
+  if (!nd) return showSections(e, chat, msg, key, uid);
+  const lines = [easHead(c, s), EAS_RULE, `📝 <b>${nd} change(s) to apply</b>`];
+  let last = null;
+  for (const f of s.fields || []) {
+    if (!(f.name in d)) continue;
+    if (f.sec !== last) { lines.push("", `<b>${esc(easSecTitle(s, f.sec))}</b>`); last = f.sec; }
+    lines.push(`▸ ${esc(f.label)}: ${esc(easShow(s, f, f.value))} → <b>${esc(easShow(s, f, d[f.name]))}</b>`);
+  }
+  let text = easCap(lines.join("\n"));
+  if (ageSec(c.updated_at) > ONLINE_SEC) text += "\n\n⚪ <i>The EA is offline right now. Changes apply as soon as it runs again.</i>";
+  text += "\n\n<i>This goes straight to the EA.</i>";
+  return editHTML(e, chat, msg, text, keyboard([[ik("✔ Apply now", `DRA:${key}`)], [ik("🗑 Discard", `DRX:${key}`), ik("← Sections", `CH:${key}`)]]));
+}
+async function applyDraft(e, chat, msg, key, uid) {
+  const L = await easLoad(e, key);
+  if (!L) return editMessage(e, chat, msg, "Settings state expired.");
+  const { c, s } = L, d = await easDraftGet(e, uid, key, s), names = Object.keys(d);
+  if (!names.length) return showSections(e, chat, msg, key, uid);
+  const id = crypto.randomUUID().replace(/-/g, "").slice(0, 20);
+  const body = `id=${id}\n` + names.map((n) => `${n}=${d[n]}\n`).join("");
+  await e.DB.prepare("INSERT INTO ea_commands(id,login,symbol,body,status,created_at) VALUES(?,?,?,?,'pending',?)").bind(id, c.login, c.symbol, body, now()).run();
+  for (const f of s.fields) if (f.name in d) f.value = d[f.name];
+  await e.DB.prepare("UPDATE ea_states SET state_json=? WHERE chart_key=?").bind(JSON.stringify(s), key).run();
+  await easDraftSave(e, uid, key, {});
+  return editHTML(e, chat, msg, `✅ <b>Sent to the EA</b> (${names.length} change(s))\n⏳ It confirms within a few seconds.`, keyboard([[ik("← Sections", `CH:${key}`)]]));
+}
+async function beginTextInput(e, chat, uid, key, idx, msg) {
+  if (!isAdmin(e, uid)) return editMessage(e, chat, msg, "Admin access required.");
+  const L = await easLoad(e, key), f = (L?.s.fields || []).find((x) => x.index === idx);
+  if (!f) return editMessage(e, chat, msg, "Setting no longer available.");
+  await e.DB.prepare("INSERT INTO user_input_sessions(telegram_id,chat_id,chart_key,field_index,created_at) VALUES(?,?,?,?,?) ON CONFLICT(telegram_id) DO UPDATE SET chat_id=excluded.chat_id,chart_key=excluded.chart_key,field_index=excluded.field_index,created_at=excluded.created_at").bind(uid, chat, key, idx, now()).run();
+  const d = await easDraftGet(e, uid, key, L.s), hint = f.kind === "i" ? "Send a whole number." : f.kind === "d" ? "Send a number, e.g. <code>0.5</code>." : f.kind === "t" ? "Send a time as <code>HH:MM</code>, e.g. <code>8:30</code>." : "Send the new text. Send <code>-</code> to clear it.";
+  return editHTML(e, chat, msg, `⌨️ <b>${esc(f.label)}</b>\n▸ In EA now: <b>${esc(easShow(L.s, f, f.value))}</b>${f.name in d ? `\n✎ Your change: <b>${esc(easShow(L.s, f, d[f.name]))}</b>` : ""}\n\n${hint} Send <code>cancel</code> to go back.`, keyboard([[ik("Cancel", `CANCEL_INPUT:${key}:${idx}`)]]));
+}
+async function finishEasText(e, chat, uid, session, incoming) {
+  const L = await easLoad(e, session.chart_key), f = (L?.s.fields || []).find((x) => x.index === Number(session.field_index));
+  if (!f || easReadOnly(f)) return sendMessage(e, chat, "Setting no longer available.");
+  if (incoming.trim().toLowerCase() === "cancel") return sendMessage(e, chat, "Input cancelled.", keyboard([[ik(`← ${f.label}`.slice(0, 60), `FLD:${session.chart_key}:${f.index}`)]]));
+  const r = easParse(f, incoming);
+  if (r.error) {
+    await e.DB.prepare("INSERT INTO user_input_sessions(telegram_id,chat_id,chart_key,field_index,created_at) VALUES(?,?,?,?,?) ON CONFLICT(telegram_id) DO UPDATE SET created_at=excluded.created_at").bind(uid, chat, session.chart_key, f.index, now()).run();
+    return sendMessage(e, chat, `${r.error} Send it again.`);
+  }
+  const d = await easDraftSet(e, uid, session.chart_key, L.s, f, r.value), nd = Object.keys(d).length;
+  const rows = [[ik(`← ${f.label}`.slice(0, 60), `FLD:${session.chart_key}:${f.index}`)]];
+  if (nd) rows.unshift([ik(`📝 Review & apply (${nd})`, `DRV:${session.chart_key}`)]);
+  return sendHTML(e, chat, "✔ Saved to your draft. Apply it from <b>Review & apply</b>.", keyboard(rows));
+}
 async function webhook(req, e, ctx) {
     let u;
     try { u = await req.json(); } catch { return txt("bad request", 400); }
@@ -1113,52 +1349,64 @@ async function webhook(req, e, ctx) {
             if (!a || !isAdmin(e, uid))
                 await editMessage(e, chat, mid, "Admin only.");
             else
-                await settingsHome(e, chat, mid, a);
+                await settingsHome(e, chat, mid, a, uid);
         }
+        else if (/^(CH|SEC|FLD|SET|SETL|STEP|INFO|DRV|DRA|DRX|DRU):/.test(data) && !isAdmin(e, uid))
+            await editMessage(e, chat, mid, "Admin only.");
         else if (data.startsWith("CH:"))
-            await showSections(e, chat, mid, data.slice(3));
+            await showSections(e, chat, mid, data.slice(3), uid);
         else if (data.startsWith("SEC:")) {
             const [, key, sec, page] = data.split(":");
-            await showFields(e, chat, mid, key, Number(sec), Number(page || 0));
+            await showFields(e, chat, mid, key, Number(sec), Number(page || 0), uid);
         }
         else if (data.startsWith("FLD:")) {
             const [, key, idx] = data.split(":");
-            await showField(e, chat, mid, key, Number(idx));
+            await showField(e, chat, mid, key, Number(idx), uid);
         }
         else if (data.startsWith("SET:")) {
             const [, key, idx, val] = data.split(":");
-            if (await enqueueSetting(e, key, Number(idx), val, uid, chat, mid))
-                await showField(e, chat, mid, key, Number(idx), "⏳ Sent to EA. It confirms within a few seconds.");
+            const r = await easSetValue(e, key, Number(idx), val, uid);
+            await showField(e, chat, mid, key, Number(idx), uid, r.error ? `⚠️ ${r.error}` : "✔ Saved to your draft. Apply it from <b>Review & apply</b>.");
         }
         else if (data.startsWith("SETL:")) {
             const [, key, idx, val, page] = data.split(":");
-            const r = await enqueueSetting(e, key, Number(idx), val, uid, chat, mid);
-            if (r?.field)
-                await showFields(e, chat, mid, key, r.field.sec, Number(page || 0));
+            const r = await easSetValue(e, key, Number(idx), val, uid);
+            if (r.field) await showFields(e, chat, mid, key, r.field.sec, Number(page || 0), uid);
+            else await editMessage(e, chat, mid, r.error);
         }
         else if (data.startsWith("STEP:")) {
             const [, key, idx, dir] = data.split(":");
-            const c = await e.DB.prepare("SELECT state_json FROM ea_states WHERE chart_key=?").bind(key).first();
-            if (c) {
-                const s = parseJson(c.state_json), f = s.fields.find((x) => x.index === Number(idx));
-                if (f) {
-                    const n = Number(f.value) + Number(dir);
-                    if (!f.negative && n < 0)
-                        await showField(e, chat, mid, key, Number(idx), "⚠️ Negative values are not allowed.");
-                    else if (await enqueueSetting(e, key, Number(idx), String(Number(n.toFixed(4))), uid, chat, mid))
-                        await showField(e, chat, mid, key, Number(idx), "⏳ Sent to EA. It confirms within a few seconds.");
-                }
+            const L = await easLoad(e, key), f = (L?.s.fields || []).find((x) => x.index === Number(idx));
+            if (f && !easReadOnly(f)) {
+                const d = await easDraftGet(e, uid, key, L.s), cur = f.name in d ? d[f.name] : f.value;
+                await easSetValue(e, key, Number(idx), easStep(f, cur, Number(dir)), uid);
             }
+            await showField(e, chat, mid, key, Number(idx), uid);
         }
         else if (data.startsWith("INFO:")) {
             const [, key, idx] = data.split(":");
             await beginTextInput(e, chat, uid, key, Number(idx), mid);
         }
+        else if (data.startsWith("DRV:"))
+            await reviewView(e, chat, mid, data.slice(4), uid);
+        else if (data.startsWith("DRA:"))
+            await applyDraft(e, chat, mid, data.slice(4), uid);
+        else if (data.startsWith("DRX:")) {
+            const key = data.slice(4);
+            await easDraftSave(e, uid, key, {});
+            await showSections(e, chat, mid, key, uid);
+        }
+        else if (data.startsWith("DRU:")) {
+            const [, key, idx] = data.split(":");
+            const L = await easLoad(e, key), f = (L?.s.fields || []).find((x) => x.index === Number(idx));
+            if (f) await easDraftSet(e, uid, key, L.s, f, f.value);
+            await showField(e, chat, mid, key, Number(idx), uid);
+        }
         else if (data.startsWith("CANCEL_INPUT")) {
             const [, key, idx] = data.split(":");
             await e.DB.prepare("DELETE FROM user_input_sessions WHERE telegram_id=?").bind(uid).run();
             if (key)
-                await showField(e, chat, mid, key, Number(idx));
+                await showField(e, chat, mid, key, Number(idx), uid);
             else
                 await editMessage(e, chat, mid, "Input cancelled.");
         }
@@ -1179,12 +1427,7 @@ async function webhook(req, e, ctx) {
                 await sendMessage(e, chat, "Setting input expired. Start again from the EA Settings panel.");
                 return txt("ok");
             }
-            const state = await e.DB.prepare("SELECT state_json FROM ea_states WHERE chart_key=?").bind(session.chart_key).first();
-            if (state) {
-                const st = parseJson(state.state_json), f = st.fields.find((x) => x.index === Number(session.field_index));
-                if (f)
-                    await enqueueSetting(e, session.chart_key, Number(session.field_index), incoming, uid, chat, Number(m.message_id || 0), true);
-            }
+            await finishEasText(e, chat, uid, session, incoming);
             return txt("ok");
         }
     }
@@ -1212,7 +1455,7 @@ async function webhook(req, e, ctx) {
         if (acc.length === 1) {
             const r = await sendMessage(e, chat, "…");
             const d = await r.json().catch(() => null), mid = Number(d?.result?.message_id || 0);
-            if (action === "S") await settingsHome(e, chat, mid, await getAccount(e, uid, acc[0].login));
+            if (action === "S") await settingsHome(e, chat, mid, await getAccount(e, uid, acc[0].login), uid);
             else await renderAccount(e, chat, uid, acc[0].login, mid);
         } else {
             if (action === "A") await home(e, chat, uid); else await sendMessage(e, chat, "⚙️ EA Settings", keyboard(accountRows(acc, "S")));
@@ -1401,7 +1644,7 @@ function alertText(kind, login, d, ev) {
   if (kind === "failed") lines.push("This challenge account has failed.", "", `Total loss ${alertPair(d.loss.cur, d.loss.lim)}`, `Daily loss ${alertPair(dailyUsed, d.daily.lim)}`);
   else if (kind === "passed") lines.push("The profit target is reached.", "", `Target ${alertPair(d.target.cur, d.target.lim)}`, `Trading days <b>${d.days.cur}</b>`);
   else lines.push(`At <b>${ev.pct.toFixed(1)}%</b> of the allowed ${kind === "daily" ? "daily" : "total"} loss.`, "Trade slower or stop for now.", "", `Used ${alertPair(ev.used, ev.lim)}`, `Threshold <b>${Math.round(ev.threshold)}%</b>`);
-  lines.push("", `Balance <b>${signedUsd(d.balance).replace("+", "")}</b>`);
+  lines.push("", `Balance <b>${sp(signedUsd(d.balance).replace("+", ""))}</b>`);
   return lines.join("\n");
 }
 async function evaluateAlerts(e, login, p) {
@@ -1442,7 +1685,7 @@ async function relayNotification(req, e, photoMode) { if (!await verifyWorkerKey
 }
 catch {
     return json({ ok: false, error: "invalid_form" }, 400);
-} const event = String(form.get("event_type") || req.headers.get("X-HeySolo-Event") || "LOG").toUpperCase(); if (!["TRADE", "RESULT", "LOG", "BIAS", "ALERT"].includes(event))
+} const event = String(form.get("event_type") || req.headers.get("X-HeySolo-Event") || "LOG").toUpperCase(); if (!["TRADE", "RESULT", "LOG", "BIAS", "ALERT", "ANALYSIS"].includes(event))
     return json({ ok: false, error: "invalid_event_type" }, 400); if (!form.get("account") && req.headers.get("X-HeySolo-Account"))
     form.set("account", req.headers.get("X-HeySolo-Account") || ""); const text = String(form.get("text") || form.get("caption") || ""); if (!photoMode) {
     if (!text || text.length > 28000)
