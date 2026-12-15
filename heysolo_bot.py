@@ -44,6 +44,8 @@ from publisher import watch_public, register_admin_handlers as register_public_a
 from publisher import panel as public_panel
 from publisher import targets as public_targets
 from publisher import watcher as public_watcher
+from ytlive import panel as yt_panel
+from ytlive import runtime as yt_runtime
 import language as L
 import logger_bot
 import ea_settings
@@ -418,13 +420,24 @@ def data_path(login: str) -> Path:
 def settings_path(login: str) -> Path:
     return root_for_login(login).accounts / f"settings_{login}.txt"
 
+def ea_state_path(login: str) -> Path:
+    return root_for_login(login).accounts / f"ea_{login}.txt"
+
+EA_STATE_KEYS = ("eaMode", "eaTrading", "eaBias", "symbols")
+
 def read_card(login: str) -> dict | None:
     path = card_path(login)
-    if not path.exists():
+    ea_path = ea_state_path(login)
+    if not path.exists() and not ea_path.exists():
         return None
     t0 = time.monotonic()
     try:
-        raw = _read_account_file(path)
+        raw = _read_account_file(path) if path.exists() else {}
+        if ea_path.exists():
+            ea_raw = _read_account_file(ea_path)
+            for key in EA_STATE_KEYS:
+                if ea_raw.get(key):
+                    raw[key] = ea_raw[key]
     except OSError:
         return None
     elapsed_ms = (time.monotonic() - t0) * 1000
@@ -1023,9 +1036,7 @@ def _hold_pending(st: "AccountState", key: str, reported) -> bool:
     if not entry:
         return False
     want, at = entry
-    if reported is None:
-        return True
-    if reported == want:
+    if reported is not None and reported == want:
         st.pending.pop(key, None)
         return False
     if (time.time() - at) > PENDING_TTL_SECONDS:
@@ -2545,6 +2556,7 @@ def admin_panel_view() -> dict:
          InlineKeyboardButton("💾 Backup", callback_data="ADM_BK")],
         [InlineKeyboardButton("◈ Public Poster", callback_data="ADM_PB"),
          InlineKeyboardButton("◌ Dashboard", callback_data="ADM_DS")],
+        [InlineKeyboardButton("▶ YouTube Live", callback_data="ADM_YT")],
     ])
     return {
         "text": f"{G_ADMIN} <b>Admin</b>\nPick an option.",
@@ -3743,6 +3755,19 @@ async def _handle_admin_callback(update: Update, context: ContextTypes.DEFAULT_T
             await safe_edit_message_text(q, v["text"], reply_markup=v["reply_markup"],
                                          parse_mode=v["parse_mode"], disable_web_page_preview=True)
 
+    elif data.startswith("ADM_YT"):
+        working = yt_panel.needs_working(data)
+        if working:
+            await q.answer()
+            await show_working(q, working)
+        res = await yt_panel.handle_callback(data, uid, _pending)
+        if not working:
+            await q.answer(res["answer"] or None, show_alert=res["alert"])
+        v = res["view"]
+        if v:
+            await safe_edit_message_text(q, v["text"], reply_markup=v["reply_markup"],
+                                         parse_mode=v["parse_mode"], disable_web_page_preview=True)
+
     elif data.startswith("ADM_BF"):
         res = await bias_panel.handle_callback(data, uid, _pending)
         await q.answer(res["answer"] or None, show_alert=res["alert"])
@@ -3849,6 +3874,21 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             res = await public_panel.handle_text(action, text, uid, _pending)
             for line in res["send"]:
                 await context.bot.send_message(chat_id=msg.chat_id, text=line, disable_web_page_preview=True)
+            v = res["view"]
+            if v:
+                await context.bot.send_message(chat_id=msg.chat_id, text=v["text"], reply_markup=v["reply_markup"],
+                                               parse_mode=v["parse_mode"], disable_web_page_preview=True)
+            return
+        if action.startswith("yt_"):
+            if not heysolo_db.is_admin(uid):
+                await msg.reply_text(f"{G_BAD} Admins only.")
+                return
+            if action in ("yt_csec", "yt_aik"):
+                try:
+                    await msg.delete()
+                except Exception:
+                    pass
+            res = await yt_panel.handle_text(action, text, uid, _pending)
             v = res["view"]
             if v:
                 await context.bot.send_message(chat_id=msg.chat_id, text=v["text"], reply_markup=v["reply_markup"],
@@ -4701,6 +4741,13 @@ async def post_init(app: Application):
             raise RuntimeError("no chat reachable")
     public_targets.set_manual_hook(_public_x_manual)
     asyncio.create_task(watch_public(notify=_public_notify, preview=_public_preview))
+
+    async def _yt_notify(text: str):
+        admins = heysolo_db.get_admin_ids()
+        if admins:
+            await app.bot.send_message(chat_id=admins[0], text=text[:4000], disable_web_page_preview=True)
+    yt_runtime.set_notify(_yt_notify)
+    asyncio.create_task(yt_runtime.autostart())
     ea_settings.setup(
         roots_fn=lambda: list(ROOTS or [primary_root()]),
         visible_fn=visible_accounts,

@@ -75,18 +75,16 @@ def configured(cfg: dict) -> bool:
     return bool(cfg.get("base_url") and cfg.get("api_key") and cfg.get("model"))
 
 
-async def chat(cfg: dict, system: str, user: str,
-               temperature: float = 0.9, timeout: float = 90.0) -> str:
+async def chat_messages(cfg: dict, messages: list[dict], temperature: float = 0.8, timeout: float = 60.0,
+                        max_tokens: int | None = None) -> str:
     if not configured(cfg):
         raise AIError("AI is not set up (base URL, API key and model).")
     base = str(cfg["base_url"]).strip().rstrip("/")
     if not base.lower().startswith(("https://", "http://")):
         raise AIError("Base URL must start with https://")
-    payload = {
-        "model": cfg["model"],
-        "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
-        "temperature": temperature,
-    }
+    payload = {"model": cfg["model"], "messages": messages, "temperature": temperature}
+    if max_tokens:
+        payload["max_tokens"] = int(max_tokens)
     headers = {"Authorization": f"Bearer {cfg['api_key']}", "Content-Type": "application/json"}
     try:
         async with httpx.AsyncClient(timeout=timeout) as client:
@@ -111,3 +109,9 @@ async def chat(cfg: dict, system: str, user: str,
         hint = " (the model returned only reasoning - choose a non-reasoning model)" if reasoned else ""
         raise AIError(f"The AI returned an empty answer, finish_reason={finish or '-'}{hint}.")
     return text
+
+
+async def chat(cfg: dict, system: str, user: str,
+               temperature: float = 0.9, timeout: float = 90.0) -> str:
+    return await chat_messages(cfg, [{"role": "system", "content": system}, {"role": "user", "content": user}],
+                               temperature=temperature, timeout=timeout)
